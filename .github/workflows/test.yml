@@ -1,0 +1,224 @@
+name: Test Suite
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+
+jobs:
+  test-unit:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: safetyproxy
+          POSTGRES_PASSWORD: devpassword
+          POSTGRES_DB: safetyproxy
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt
+    
+    - name: Run model adapter tests
+      run: |
+        pytest models/test_adapters.py -v --cov=models --cov-report=xml:coverage-models.xml --cov-report=term-missing
+    
+    - name: Run MCP shim tests
+      run: |
+        pytest mcp-shim/ -v --cov=mcp-shim --cov-report=xml:coverage-shim.xml --cov-report=term-missing
+    
+    - name: Run proxy tests
+      run: |
+        pytest tests/ -v --cov=proxy --cov-report=xml:coverage-proxy.xml --cov-report=term-missing
+      env:
+        DATABASE_URL: postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy
+        REDIS_URL: redis://localhost:6379/0
+    
+    - name: Run dashboard smoke tests
+      run: |
+        pytest tests/test_dashboard_smoke.py -v --cov=dashboard --cov-report=xml:coverage-dashboard.xml --cov-report=term-missing
+    
+    - name: Combine coverage reports
+      run: |
+        pip install coverage[toml]
+        coverage combine --append || true
+        coverage xml -o coverage-combined.xml
+        coverage report --fail-under=70
+    
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v4
+      with:
+        files: ./coverage-combined.xml,./coverage-models.xml,./coverage-shim.xml,./coverage-proxy.xml,./coverage-dashboard.xml
+        flags: unittests
+        name: codecov-safety-proxy
+        fail_ci_if_error: false
+    
+    - name: Upload test artifacts
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-results
+        path: |
+          coverage*.xml
+          .coverage
+          htmlcov/
+        retention-days: 30
+  
+  test-integration:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: test-unit
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: safetyproxy
+          POSTGRES_PASSWORD: devpassword
+          POSTGRES_DB: safetyproxy
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt
+    
+    - name: Run integration tests
+      run: |
+        pytest -v -m integration --cov=. --cov-report=xml:coverage-integration.xml --cov-report=term-missing
+      env:
+        DATABASE_URL: postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy
+        REDIS_URL: redis://localhost:6379/0
+        MODEL_TIMEOUT_MS: 5000
+    
+    - name: Upload integration test artifacts
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: integration-test-results
+        path: |
+          coverage-integration.xml
+        retention-days: 30
+  
+  test-chaos:
+    name: Chaos Tests
+    runs-on: ubuntu-latest
+    needs: test-unit
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: safetyproxy
+          POSTGRES_PASSWORD: devpassword
+          POSTGRES_DB: safetyproxy
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt
+    
+    - name: Start proxy server in background
+      run: |
+        python proxy_server.py &
+        sleep 5
+      env:
+        DATABASE_URL: postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy
+        REDIS_URL: redis://localhost:6379/0
+    
+    - name: Run chaos tests
+      run: |
+        python exploit/chaos_test.py
+      timeout-minutes: 10
+    
+    - name: Upload chaos test logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: chaos-test-logs
+        path: |
+          *.log
+        retention-days: 7

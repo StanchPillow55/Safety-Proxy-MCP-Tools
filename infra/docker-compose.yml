@@ -13,12 +13,44 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U safetyproxy"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - safety-proxy-network
+
+  # Database migrations
+  migrations:
+    image: python:3.11-slim
+    container_name: safety-proxy-migrations
+    working_dir: /app
+    environment:
+      DATABASE_URL: postgresql://safetyproxy:devpassword@postgres:5432/safetyproxy
+    volumes:
+      - ../:/app
+    command: >
+      bash -c "
+      echo 'Installing dependencies...'
+      pip install -q alembic sqlalchemy psycopg2-binary
+      echo 'Waiting for database...'
+      until python -c 'import psycopg2; psycopg2.connect(\"postgresql://safetyproxy:devpassword@postgres:5432/safetyproxy\")' 2>/dev/null; do
+        echo 'Database not ready, waiting...'
+        sleep 2
+      done
+      echo 'Database is ready!'
+      echo 'Running migrations...'
+      alembic upgrade head
+      echo 'Migrations complete!'
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - safety-proxy-network
+    restart: on-failure
 
   # Redis for caching and rate limiting
   redis:
@@ -26,11 +58,16 @@ services:
     container_name: safety-proxy-redis
     ports:
       - "6379:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 5s
       timeout: 3s
       retries: 5
+      start_period: 5s
+    networks:
+      - safety-proxy-network
 
   # Grafana for dashboards
   grafana:
@@ -48,6 +85,14 @@ services:
     depends_on:
       - tempo
       - loki
+    networks:
+      - safety-proxy-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   # Tempo for distributed tracing
   tempo:
@@ -61,6 +106,14 @@ services:
     volumes:
       - ./tempo.yaml:/etc/tempo.yaml
       - tempo_data:/tmp/tempo
+    networks:
+      - safety-proxy-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3200/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # Loki for log aggregation
   loki:
@@ -71,13 +124,28 @@ services:
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
       - loki_data:/loki
+    networks:
+      - safety-proxy-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3100/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
 volumes:
   postgres_data:
+    driver: local
+  redis_data:
+    driver: local
   grafana_data:
+    driver: local
   tempo_data:
+    driver: local
   loki_data:
+    driver: local
 
 networks:
-  default:
+  safety-proxy-network:
+    driver: bridge
     name: safety-proxy-network

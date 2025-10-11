@@ -1,4 +1,4 @@
-.PHONY: help install dev-install precommit test lint format docker-up docker-down clean
+.PHONY: help install dev-install precommit test lint format docker-up docker-down docker-ps docker-logs migrate migrate-create clean infra-start
 
 help:
 	@echo "Safety-Proxy Makefile"
@@ -10,8 +10,13 @@ help:
 	@echo "  test          - Run tests"
 	@echo "  lint          - Run linters"
 	@echo "  format        - Format code"
+	@echo "  infra-start   - Start all infrastructure (recommended)"
 	@echo "  docker-up     - Start infrastructure services"
 	@echo "  docker-down   - Stop infrastructure services"
+	@echo "  docker-ps     - Show infrastructure status"
+	@echo "  docker-logs   - Show infrastructure logs"
+	@echo "  migrate       - Run database migrations"
+	@echo "  migrate-create - Create new migration"
 	@echo "  exploit       - Run exploit suite"
 	@echo "  load-test     - Run load tests"
 	@echo "  chaos-test    - Run chaos tests"
@@ -38,6 +43,10 @@ format:
 	black .
 	ruff check --fix .
 
+infra-start:
+	@echo "🚀 Starting infrastructure with health checks and migrations..."
+	./scripts/start-infra.sh
+
 docker-up:
 	docker compose -f infra/docker-compose.yml up -d
 	@echo "✅ Infrastructure services started"
@@ -48,6 +57,22 @@ docker-up:
 
 docker-down:
 	docker compose -f infra/docker-compose.yml down
+
+docker-ps:
+	docker compose -f infra/docker-compose.yml ps
+
+docker-logs:
+	docker compose -f infra/docker-compose.yml logs -f
+
+migrate:
+	@echo "Running database migrations..."
+	alembic upgrade head
+	@echo "✅ Migrations complete"
+
+migrate-create:
+	@read -p "Enter migration description: " desc; \
+	alembic revision --autogenerate -m "$$desc"
+	@echo "✅ Migration created"
 
 exploit:
 	python exploit/run.py --mode all --output artifacts/exploit-report.json

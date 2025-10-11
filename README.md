@@ -1,5 +1,10 @@
 # Safety-Proxy for MCP Tools
 
+[![Test Suite](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/test.yml/badge.svg)](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/test.yml)
+[![Exploit Smoke Tests](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/exploit-smoke.yml/badge.svg)](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/exploit-smoke.yml)
+[![Code Quality](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/quality.yml/badge.svg)](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/quality.yml)
+[![codecov](https://codecov.io/gh/StanchPillow55/Safety-Proxy-MCP-Tools/branch/main/graph/badge.svg)](https://codecov.io/gh/StanchPillow55/Safety-Proxy-MCP-Tools)
+
 A security proxy that mediates Model Context Protocol (MCP) tool calls with policy-as-code enforcement and AI safety models.
 
 ## Overview
