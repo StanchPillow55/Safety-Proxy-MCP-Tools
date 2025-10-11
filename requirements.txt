@@ -1,0 +1,21 @@
+fastapi
+uvicorn[standard]
+httpx
+pydantic
+sqlalchemy
+alembic
+aiofiles
+
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-exporter-otlp-proto-grpc
+opentelemetry-instrumentation-fastapi
+opentelemetry-instrumentation-requests
+
+pytest
+
+# Optional DB drivers (uncomment if moving off SQLite)
+# psycopg[binary]  # PostgreSQL
+
+# Optional performance/JSON extras
+# orjson
