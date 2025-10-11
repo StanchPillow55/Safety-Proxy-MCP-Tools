@@ -1,0 +1,44 @@
+# Core FastAPI
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+httpx==0.25.1
+
+# Policy engines
+opa-python==0.2.0
+
+# OpenTelemetry
+opentelemetry-api==1.21.0
+opentelemetry-sdk==1.21.0
+opentelemetry-exporter-otlp==1.21.0
+opentelemetry-instrumentation-fastapi==0.42b0
+
+# Database
+psycopg2-binary==2.9.9
+sqlalchemy==2.0.23
+alembic==1.12.1
+
+# Redis
+redis==5.0.1
+
+# Model inference (CPU)
+transformers==4.35.2
+torch==2.1.1
+accelerate==0.25.0
+sentencepiece==0.1.99
+
+# Testing
+pytest==7.4.3
+pytest-asyncio==0.21.1
+pytest-cov==4.1.0
+locust==2.17.0
+
+# Code quality
+black==23.11.0
+ruff==0.1.6
+mypy==1.7.1
+
+# Utilities
+python-dotenv==1.0.0
+requests==2.31.0
+pyyaml==6.0.1

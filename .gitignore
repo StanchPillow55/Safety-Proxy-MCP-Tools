@@ -1,2 +1,39 @@
-venv
-__pycache__
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+.venv
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Project specific
+.env.local
+.env
+artifacts/
+*.log
+
+# Models
+models/checkpoints/
+models/*.bin
+models/*.pt
+
+# Databases
+*.db
+*.sqlite
