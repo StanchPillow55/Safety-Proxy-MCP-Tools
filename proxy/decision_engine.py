@@ -1,7 +1,7 @@
 # app/decision_engine.py
 from typing import Any
-from backend.dsl import dsl_evaluate
-from backend.opa_client import opa_allow
+from proxy.dsl import dsl_evaluate
+from proxy.opa_client import opa_allow
 
 def evaluate_request(payload: Any) -> dict:
     ctx = payload.context.model_dump() if hasattr(payload.context, "model_dump") else payload["context"]

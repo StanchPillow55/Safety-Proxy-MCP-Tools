@@ -3,7 +3,7 @@ import time
 from typing import Any, Optional
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
-from backend.decision_engine import evaluate_request
+from proxy.decision_engine import evaluate_request
 
 app = FastAPI(title="Safety Proxy (Base)", version="0.0.1")
 
