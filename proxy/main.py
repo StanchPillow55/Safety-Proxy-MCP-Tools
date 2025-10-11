@@ -47,6 +47,18 @@ def readyz():
     return {"ready": True}
 
 
+@app.get("/internal/db-info")
+def internal_db_info():
+    """Internal endpoint used by the Ops UI to locate the database.
+
+    NOTE: This endpoint is for local/dev use only. It returns the DATABASE_URL so the UI
+    can connect to the same DB the proxy uses. Do not expose in production.
+    """
+    from proxy.db import get_database_url, has_table
+
+    return {"database_url": get_database_url(), "tables_created": has_table("decisions")}
+
+
 @app.post("/mcp/call", response_model=DecisionOut)
 def mcp_call(payload: MCPCallIn, request: Request):
     t0 = time.time()

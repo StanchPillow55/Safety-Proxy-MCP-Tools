@@ -4,8 +4,7 @@ from datetime import datetime
 
 from proxy.dsl import dsl_evaluate
 from proxy.opa_client import opa_allow
-from proxy.models import Decision as DecisionModel, Base
-from proxy.db import SessionLocal, engine
+from proxy.models import Decision as DecisionModel
 from proxy.slack import SlackNotifier
 
 

@@ -26,3 +26,20 @@ def get_session():
     """Return a new SQLAlchemy session (ensures engine is initialized)."""
     _, SessionLocal = _ensure_engine()
     return SessionLocal()
+
+
+def get_database_url() -> str:
+    """Return the DATABASE_URL used (resolves env var default)."""
+    return os.getenv("DATABASE_URL", "sqlite:///./decisions.db")
+
+
+def has_table(table_name: str) -> bool:
+    """Return True if the given table exists in the configured database."""
+    try:
+        engine, _ = _ensure_engine()
+        from sqlalchemy import inspect
+
+        inspector = inspect(engine)
+        return table_name in inspector.get_table_names()
+    except Exception:
+        return False
