@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Additional dev tools
+pre-commit==3.5.0
+ipython==8.18.0
+notebook==7.0.6
