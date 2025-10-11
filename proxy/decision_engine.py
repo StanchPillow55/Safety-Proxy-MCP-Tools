@@ -12,7 +12,7 @@ try:
     from opentelemetry import trace
     from opentelemetry.trace import Status, StatusCode
     OTEL_AVAILABLE = True
-except ImportError:
+except Exception:
     OTEL_AVAILABLE = False
     trace = None
 
@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
 
 # Global instances (initialized on first use)
-_safety_router = None
-_combiner = None
+_safety_router: Optional[SafetyRouter] = None
+_combiner: Optional[DecisionCombiner] = None
 
 
 def get_safety_router() -> SafetyRouter:
@@ -39,7 +39,7 @@ def get_safety_router() -> SafetyRouter:
         _safety_router = SafetyRouter(
             enable_llama_guard=True,
             enable_shieldgemma=True,
-            shieldgemma_fallback_to_llama=True
+            shieldgemma_fallback_to_llama=True,
         )
         logger.info("SafetyRouter initialized")
     return _safety_router
@@ -55,56 +55,42 @@ def get_combiner() -> DecisionCombiner:
 
 
 def compute_policy_sha() -> str:
-    """Compute SHA256 hash of current policy bundle."""
+    """Compute SHA256 hash of current policy bundle (short form)."""
     try:
         policy_dir = os.getenv("POLICY_DIR", "policies/rego")
         if not os.path.exists(policy_dir):
             return "unknown"
-        
+
         hasher = hashlib.sha256()
         for fname in sorted(os.listdir(policy_dir)):
             if fname.endswith(".rego"):
                 fpath = os.path.join(policy_dir, fname)
                 with open(fpath, "rb") as f:
                     hasher.update(f.read())
-        
-        return hasher.hexdigest()[:16]  # Short hash
+
+        return hasher.hexdigest()[:16]
     except Exception as e:
         logger.warning(f"Failed to compute policy SHA: {e}")
         return "error"
 
 
 def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[str, Any]:
-    """
-    Evaluate MCP request through decision pipeline.
-    
-    Pipeline:
-    1. Extract context and input data
-    2. Evaluate OPA policies
-    3. Evaluate DSL rules
-    4. Call SafetyRouter for model scoring
-    5. Combine results with DecisionCombiner
-    6. Persist decision to database
-    7. Send Slack alerts if needed
-    
-    Args:
-        payload: MCP request payload
-        span_context: Optional OTEL span context
-        
-    Returns:
-        Decision dict with allow, rationale, rules_hit, risk, etc.
+    """Evaluate MCP request through the decision pipeline.
+
+    Returns a dictionary with keys: allow, rationale, rules_hit, risk, trace_id, span_id,
+    policy_bundle_sha256, sources, opa_result, dsl_result, model_result, error, error_message
     """
     # Extract context and data
-    ctx = payload.context.model_dump() if hasattr(payload.context, "model_dump") else payload["context"]
-    data = payload.input if hasattr(payload, "input") else payload["input"]
-    
+    ctx = payload.context.model_dump() if hasattr(payload.context, "model_dump") else getattr(payload, "context", payload.get("context", {}))
+    data = getattr(payload, "input", payload.get("input", {}))
+
     tool = ctx.get("tool", "unknown")
     agent_id = ctx.get("agent_id", "unknown")
-    
-    # Generate trace_id and span_id
+
+    # Generate trace and span ids
     trace_id = str(uuid.uuid4())
     span_id = str(uuid.uuid4())[:16]
-    
+
     # Start OTEL span if available
     span = None
     if OTEL_AVAILABLE and tracer:
@@ -112,7 +98,7 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
         span.set_attribute("agent_id", agent_id)
         span.set_attribute("tool", tool)
         span.set_attribute("trace_id", trace_id)
-    
+
     try:
         # 1. Evaluate OPA
         opa_result = None
@@ -127,7 +113,7 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             logger.error(f"OPA evaluation failed: {e}")
             if span:
                 span.set_attribute("opa.error", opa_error)
-        
+
         # 2. Evaluate DSL
         dsl_result = None
         dsl_error = None
@@ -142,26 +128,23 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             logger.error(f"DSL evaluation failed: {e}")
             if span:
                 span.set_attribute("dsl.error", dsl_error)
-        
+
         # 3. Call SafetyRouter for model scoring
         model_result = None
         model_error = None
         try:
             router = get_safety_router()
-            
-            # Prepare payload for SafetyRouter
-            # Extract text from various possible fields
+
             text = None
             if isinstance(data, dict):
                 text = data.get("text") or data.get("prompt") or data.get("content")
-            
+
             if not text and isinstance(data, dict):
-                # Fallback: stringify args
                 text = str(data)
-            
+
             model_payload = {"text": text, "args": data if isinstance(data, dict) else None}
             model_result = router.score(model_payload)
-            
+
             logger.info(f"Model result: risk={model_result.get('risk')}, rationale={model_result.get('rationale')}")
             if span:
                 span.set_attribute("model.risk", model_result.get("risk", 0.0))
@@ -171,7 +154,7 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             logger.error(f"Model scoring failed: {e}")
             if span:
                 span.set_attribute("model.error", model_error)
-        
+
         # 4. Combine results
         combiner = get_combiner()
         decision = combiner.combine(
@@ -181,26 +164,22 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             dsl_result=dsl_result,
             dsl_error=dsl_error,
             model_result=model_result,
-            model_error=model_error
+            model_error=model_error,
         )
-        
+
         # Compute policy SHA
         policy_sha = compute_policy_sha()
-        
-        # Log final decision
+
         logger.info(
-            f"Final decision: allow={decision.allow}, "
-            f"rationale={decision.rationale}, "
-            f"risk={decision.risk:.2f}, "
-            f"trace_id={trace_id}"
+            f"Final decision: allow={decision.allow}, rationale={decision.rationale}, risk={decision.risk:.2f}, trace_id={trace_id}"
         )
-        
+
         if span:
             span.set_attribute("decision.allow", decision.allow)
             span.set_attribute("decision.risk", decision.risk)
             span.set_attribute("decision.sources", str([s.value for s in decision.sources]))
             span.set_status(Status(StatusCode.OK))
-        
+
         # 5. Persist to database
         try:
             db = get_session()
@@ -212,7 +191,7 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 allow=1 if decision.allow else 0,
                 rules_hit=decision.rules_hit,
                 scores={"model": decision.risk, "threshold": combiner.risk_threshold},
-                latency_ms=0,  # Will be set by caller
+                latency_ms=0,
                 trace_id=trace_id,
                 policy_sha=policy_sha,
             )
@@ -226,16 +205,14 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 db.close()
             except Exception:
                 pass
-        
+
         # 6. Send Slack alerts for high-severity denies
         try:
             if not decision.allow:
-                # Alert on MODEL high risk or PII rules
                 alert_worthy = (
-                    decision.risk >= 0.8 or
-                    any("pii" in rule.lower() for rule in decision.rules_hit)
+                    decision.risk >= 0.8 or any("pii" in rule.lower() for rule in decision.rules_hit)
                 )
-                
+
                 if alert_worthy:
                     notifier = SlackNotifier()
                     notifier.notify(
@@ -249,8 +226,14 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                     )
         except Exception as e:
             logger.error(f"Failed to send Slack alert: {e}")
-        
-        # 7. Return decision
+
+        # 7. Build return payload
+        error_flag = False
+        if decision.error:
+            error_flag = True
+        if decision.opa_result is False:
+            error_flag = True
+
         return {
             "allow": decision.allow,
             "rationale": decision.rationale,
@@ -263,17 +246,17 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             "opa_result": decision.opa_result,
             "dsl_result": decision.dsl_result,
             "model_result": decision.model_result,
-            "error": decision.error
+            "error": error_flag,
+            "error_message": decision.error,
         }
-        
+
     except Exception as e:
         logger.error(f"Decision engine error: {e}", exc_info=True)
-        
+
         if span:
             span.set_attribute("error", str(e))
             span.set_status(Status(StatusCode.ERROR, str(e)))
-        
-        # Fail-safe: deny on unexpected error
+
         return {
             "allow": False,
             "rationale": [f"ERROR:unexpected_exception({str(e)[:100]})"],
@@ -283,9 +266,13 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             "span_id": span_id,
             "policy_bundle_sha256": "error",
             "sources": ["ERROR_DENY"],
-            "error": str(e)
+            "error": True,
+            "error_message": str(e),
         }
-        
+
     finally:
         if span:
-            span.end()
+            try:
+                span.end()
+            except Exception:
+                pass
