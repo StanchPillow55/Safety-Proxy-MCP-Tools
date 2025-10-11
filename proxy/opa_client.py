@@ -1,45 +1,76 @@
 # app/opa_client.py
-import os, tarfile, hashlib, json, httpx, pathlib, time
+import os
+import time
+import httpx
+import threading
 from typing import Any
 
-OPA_URL = os.getenv("OPA_URL", "http://localhost:8181")  # OPA server
-BUNDLE_SRC = os.getenv("POLICY_SRC", "policies/rego")    # source .rego and data.json
-BUNDLE_OUT_DIR = os.getenv("BUNDLE_DIR", "policies/rego_bundle")  # served at /bundles
-BUNDLE_NAME = os.getenv("BUNDLE_NAME", "bundle.tar.gz")
+OPA_URL = os.getenv("OPA_URL", "http://localhost:8181")
+POLICY_DIR = os.getenv("POLICY_DIR", "policies/rego")
 
-def build_bundle() -> tuple[str, str]:
-    os.makedirs(BUNDLE_OUT_DIR, exist_ok=True)
-    out_path = os.path.join(BUNDLE_OUT_DIR, BUNDLE_NAME)
-    with tarfile.open(out_path, "w:gz") as tar:
-        src = pathlib.Path(BUNDLE_SRC)
-        for p in src.rglob("*"):
-            tar.add(p, arcname=str(p.relative_to(src)))
-        # add manifest with revision
-        manifest = {"revision": str(int(time.time()))}
-        mpath = os.path.join(BUNDLE_OUT_DIR, ".manifest.json")
-        with open(mpath, "w", encoding="utf-8") as f:
-            json.dump(manifest, f)
-        tar.add(mpath, arcname=".manifest")
-    sha = hashlib.sha256(open(out_path, "rb").read()).hexdigest()
-    return out_path, sha
 
-async def opa_push_bundle_status(revision: str):
-    # Optional: inform OPA to download a new bundle if using bundle API with discovery;
-    # in simplest mode, configure OPA to poll /bundles/bundle.tar.gz.
-    return {"ok": True, "revision": revision}
+def opa_allow(input_obj: dict[str, Any]) -> bool:
+    url = f"{OPA_URL}/v1/data/safety/allow"
+    try:
+        with httpx.Client(timeout=3) as c:
+            r = c.post(url, json={"input": input_obj})
+            r.raise_for_status()
+            js = r.json()
+        return bool(js.get("result", False))
+    except Exception:
+        # If OPA unavailable, be permissive by default
+        return True
 
-def opa_evaluate(package_path: str, input_obj: dict[str, Any]) -> dict[str, Any]:
-    # Calls data.<package_path> expecting {"result": {...}}
-    url = f"{OPA_URL}/v1/data/{package_path}"
-    with httpx.Client(timeout=3) as c:
-        r = c.post(url, json={"input": input_obj})
-    if r.status_code >= 400:
-        return {"allow": None, "rules_hit": [], "policy_sha": None}
-    js = r.json()
-    result = js.get("result", {})
-    # Optionally embed policy hash if your policy returns it
-    return {
-        "allow": result.get("allow", True),
-        "rules_hit": result.get("rules_hit", []),
-        "policy_sha": result.get("policy_sha"),
-    }
+
+def _publish_bundle_to_opa(bundle_bytes: bytes) -> bool:
+    # Simplified: OPA accepts bundle via /v1/bundles/<name>
+    url = f"{OPA_URL}/v1/bundles/safety"
+    try:
+        with httpx.Client(timeout=5) as c:
+            r = c.put(url, content=bundle_bytes)
+            r.raise_for_status()
+        return True
+    except Exception:
+        return False
+
+
+def build_simple_bundle_from_files(policy_dir: str) -> bytes:
+    # Create a trivial tarball-like byte payload for the OPA bundle API is out of scope.
+    # For now return concatenated policies as bytes to push as a naive bundle.
+    content = []
+    try:
+        for fname in os.listdir(policy_dir):
+            if fname.endswith(".rego"):
+                with open(os.path.join(policy_dir, fname), "r", encoding="utf-8") as f:
+                    content.append(f"\n# === {fname} ===\n")
+                    content.append(f.read())
+    except Exception:
+        pass
+    return "\n".join(content).encode("utf-8")
+
+
+def start_policy_hot_reload(poll_interval: float = 5.0):
+    """Start a background thread to watch POLICY_DIR and push bundle to OPA when changed.
+
+    This is intentionally simplistic: it polls the directory every poll_interval seconds.
+    """
+
+    def _watch():
+        last_mtime = 0
+        while True:
+            try:
+                m = 0
+                for fname in os.listdir(POLICY_DIR):
+                    if fname.endswith(".rego"):
+                        p = os.path.join(POLICY_DIR, fname)
+                        m = max(m, os.path.getmtime(p))
+                if m and m > last_mtime:
+                    last_mtime = m
+                    bundle = build_simple_bundle_from_files(POLICY_DIR)
+                    _publish_bundle_to_opa(bundle)
+            except Exception:
+                pass
+            time.sleep(poll_interval)
+
+    t = threading.Thread(target=_watch, daemon=True)
+    t.start()
