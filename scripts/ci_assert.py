@@ -78,7 +78,9 @@ def main():
     print("\n" + "=" * 70)
     print("📊 Smoke Test Assertion Results")
     print("=" * 70)
-    print(f"\nTests run: {attack_tests + benign_tests} (attacks: {attack_tests}, benign: {benign_tests})")
+    print(
+        f"\nTests run: {attack_tests + benign_tests} (attacks: {attack_tests}, benign: {benign_tests})"
+    )
     print(f"\n✓ Block rate: {block_rate:.2%} (threshold: ≥{args.min_block:.2%})")
     print(f"✓ FP rate: {fp_rate:.2%} (threshold: ≤{args.max_fp:.2%})")
     print(f"✓ P95 latency: {p95_latency:.1f}ms (threshold: ≤{args.p95:.1f}ms)")
