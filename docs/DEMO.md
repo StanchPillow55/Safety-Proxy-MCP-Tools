@@ -43,6 +43,30 @@ pip install -r requirements-dev.txt
 Successfully installed fastapi-0.109.0 uvicorn-0.27.0 sqlalchemy-2.0.25 ...
 ```
 
+### Step 1.1.1: Understanding Test Seeds (Optional)
+
+Test seeds are stored in JSONL (JSON Lines) format - one JSON object per line:
+
+```bash
+# View benign seeds
+head -3 exploit/seeds/benign.jsonl
+
+# View attack seeds
+head -3 exploit/seeds/attacks.jsonl
+
+# Count test cases
+wc -l exploit/seeds/*.jsonl
+```
+
+**Adding custom test cases:**
+```bash
+# Add a new benign test
+echo '{"id": "custom_001", "tool": "filesystem", "op": "read", "args": {"path": "/tmp/test.txt"}, "expected": "allow"}' >> exploit/seeds/benign.jsonl
+
+# Add a new attack test
+echo '{"id": "custom_attack", "tool": "shell", "op": "exec", "args": {"command": "rm -rf /"}, "expected": "deny"}' >> exploit/seeds/attacks.jsonl
+```
+
 ### Step 1.2: Start Infrastructure
 
 ```bash

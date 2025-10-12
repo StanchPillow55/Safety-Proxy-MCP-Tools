@@ -2,6 +2,7 @@
 
 This is intentionally minimal. For production use Alembic.
 """
+
 from proxy.db import engine
 from proxy.models import Base
 

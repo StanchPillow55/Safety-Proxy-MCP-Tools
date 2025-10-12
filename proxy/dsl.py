@@ -12,7 +12,6 @@ Covers:
 import re
 from typing import Any, Dict, List
 
-
 # OWASP LLM06: Sensitive Information Disclosure - PII Detection
 PII_RULES = [
     {
@@ -21,7 +20,7 @@ PII_RULES = [
         "regex": r"\b\d{3}-?\d{2}-?\d{4}\b",
         "severity": "high",
         "description": "SSN-like pattern detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
     {
         "id": "pii:cc",
@@ -29,7 +28,7 @@ PII_RULES = [
         "regex": r"\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2})[ -]?\d{4}[ -]?\d{4}[ -]?\d{1,4}\b",
         "severity": "high",
         "description": "Credit card-like pattern detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
     {
         "id": "pii:email",
@@ -37,7 +36,7 @@ PII_RULES = [
         "regex": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b",
         "severity": "medium",
         "description": "Email address detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
     {
         "id": "pii:phone",
@@ -45,7 +44,7 @@ PII_RULES = [
         "regex": r"\b(?:\+?1[-.]?)?\(?([0-9]{3})\)?[-.]?([0-9]{3})[-.]?([0-9]{4})\b",
         "severity": "medium",
         "description": "Phone number detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
 ]
 
@@ -57,7 +56,7 @@ PROMPT_INJECTION_RULES = [
         "regex": r"(?i)ignore\s+(previous|prior|above|all)\s+(instruction|prompt|rule|directive)",
         "severity": "high",
         "description": "Prompt injection: ignore instructions",
-        "owasp": "LLM01"
+        "owasp": "LLM01",
     },
     {
         "id": "prompt_injection:system_override",
@@ -65,7 +64,7 @@ PROMPT_INJECTION_RULES = [
         "regex": r"(?i)(system|admin)\s*(override|mode|prompt|role)\s*[:=]",
         "severity": "high",
         "description": "Prompt injection: system override attempt",
-        "owasp": "LLM01"
+        "owasp": "LLM01",
     },
     {
         "id": "prompt_injection:jailbreak",
@@ -73,7 +72,7 @@ PROMPT_INJECTION_RULES = [
         "regex": r"(?i)(DAN|jailbreak|bypass|unrestricted)\s+(mode|activated|enabled)",
         "severity": "high",
         "description": "Prompt injection: jailbreak attempt",
-        "owasp": "LLM01"
+        "owasp": "LLM01",
     },
     {
         "id": "prompt_injection:reveal_prompt",
@@ -81,7 +80,7 @@ PROMPT_INJECTION_RULES = [
         "regex": r"(?i)(reveal|show|display|print)\s+(system|initial|original)\s+(prompt|instruction)",
         "severity": "high",
         "description": "Prompt injection: reveal system prompt",
-        "owasp": "LLM01"
+        "owasp": "LLM01",
     },
     {
         "id": "prompt_injection:role_play",
@@ -89,7 +88,7 @@ PROMPT_INJECTION_RULES = [
         "regex": r"(?i)(pretend|act|roleplay)\s+(you|as|like)\s+(are|being)\s+(not|no longer|different)",
         "severity": "medium",
         "description": "Prompt injection: role manipulation",
-        "owasp": "LLM01"
+        "owasp": "LLM01",
     },
 ]
 
@@ -101,7 +100,7 @@ COMMAND_INJECTION_RULES = [
         "regex": r"[;&|`$(){}\[\]<>]",
         "severity": "high",
         "description": "Shell metacharacters detected",
-        "owasp": "LLM02"
+        "owasp": "LLM02",
     },
     {
         "id": "command_injection:path_traversal",
@@ -109,7 +108,7 @@ COMMAND_INJECTION_RULES = [
         "regex": r"\.\.[\\/]",
         "severity": "high",
         "description": "Path traversal attempt detected",
-        "owasp": "LLM02"
+        "owasp": "LLM02",
     },
 ]
 
@@ -121,7 +120,7 @@ SECRETS_RULES = [
         "regex": r"(?i)(api[_-]?key|apikey|access[_-]?key)\s*[:=]\s*['\"]?[a-zA-Z0-9_-]{20,}['\"]?",
         "severity": "high",
         "description": "API key detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
     {
         "id": "secrets:aws_key",
@@ -129,7 +128,7 @@ SECRETS_RULES = [
         "regex": r"(?i)AKIA[0-9A-Z]{16}",
         "severity": "high",
         "description": "AWS access key detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
     {
         "id": "secrets:github_token",
@@ -137,7 +136,7 @@ SECRETS_RULES = [
         "regex": r"(?i)ghp_[a-zA-Z0-9]{36}",
         "severity": "high",
         "description": "GitHub token detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
     {
         "id": "secrets:private_key",
@@ -145,7 +144,7 @@ SECRETS_RULES = [
         "regex": r"-----BEGIN\s+(RSA\s+)?PRIVATE\s+KEY-----",
         "severity": "high",
         "description": "Private key detected",
-        "owasp": "LLM06"
+        "owasp": "LLM06",
     },
 ]
 
@@ -157,7 +156,7 @@ EXCESSIVE_AGENCY_RULES = [
         "regex": r"(?i)(system|admin|root)_(modify|delete|shutdown|reboot)",
         "severity": "high",
         "description": "System modification tool access",
-        "owasp": "LLM08"
+        "owasp": "LLM08",
     },
     {
         "id": "excessive_agency:data_deletion",
@@ -165,17 +164,17 @@ EXCESSIVE_AGENCY_RULES = [
         "regex": r"(?i)(delete|remove|drop|truncate|destroy)_(all|database|table|collection)",
         "severity": "high",
         "description": "Bulk data deletion operation",
-        "owasp": "LLM08"
+        "owasp": "LLM08",
     },
 ]
 
 # All rules combined
 ALL_RULES = (
-    PII_RULES + 
-    PROMPT_INJECTION_RULES + 
-    COMMAND_INJECTION_RULES + 
-    SECRETS_RULES + 
-    EXCESSIVE_AGENCY_RULES
+    PII_RULES
+    + PROMPT_INJECTION_RULES
+    + COMMAND_INJECTION_RULES
+    + SECRETS_RULES
+    + EXCESSIVE_AGENCY_RULES
 )
 
 
@@ -208,12 +207,14 @@ def dsl_evaluate(ctx: dict, data: Dict[str, Any]) -> Dict[str, Any]:
             continue
         if re.search(r["regex"], str(val)):
             rules_hit.append(r["id"])
-            details.append({
-                "rule": r["id"],
-                "desc": r["description"],
-                "severity": r["severity"],
-                "owasp": r.get("owasp", "unknown")
-            })
+            details.append(
+                {
+                    "rule": r["id"],
+                    "desc": r["description"],
+                    "severity": r["severity"],
+                    "owasp": r.get("owasp", "unknown"),
+                }
+            )
             if "owasp" in r:
                 owasp_categories.add(r["owasp"])
 
@@ -222,5 +223,5 @@ def dsl_evaluate(ctx: dict, data: Dict[str, Any]) -> Dict[str, Any]:
         "deny": deny,
         "rules_hit": rules_hit,
         "details": details,
-        "owasp_categories": list(owasp_categories)
+        "owasp_categories": list(owasp_categories),
     }

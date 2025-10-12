@@ -1,28 +1,29 @@
 # app/decision_engine.py
 """Decision Engine - Orchestrates OPA, DSL, and Safety Router."""
 
-import os
 import hashlib
-import uuid
 import logging
-from typing import Any, Dict, Optional
+import os
+import uuid
 from datetime import datetime
+from typing import Any, Dict, Optional
 
 try:
     from opentelemetry import trace
     from opentelemetry.trace import Status, StatusCode
+
     OTEL_AVAILABLE = True
 except Exception:
     OTEL_AVAILABLE = False
     trace = None
 
-from proxy.dsl import dsl_evaluate
-from proxy.opa_client import opa_allow
-from proxy.combiner import DecisionCombiner
-from proxy.models import Decision as DecisionModel
-from proxy.db import get_session
-from proxy.slack import SlackNotifier
 from models.safety_router import SafetyRouter
+from proxy.combiner import DecisionCombiner
+from proxy.db import get_session
+from proxy.dsl import dsl_evaluate
+from proxy.models import Decision as DecisionModel
+from proxy.opa_client import opa_allow
+from proxy.slack import SlackNotifier
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
@@ -81,7 +82,9 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
     policy_bundle_sha256, sources, opa_result, dsl_result, model_result, error, error_message
     """
     # Extract context and data
-    ctx = payload.context.model_dump() if hasattr(payload.context, "model_dump") else payload.context
+    ctx = (
+        payload.context.model_dump() if hasattr(payload.context, "model_dump") else payload.context
+    )
     data = payload.input if hasattr(payload, "input") else {}
 
     tool = ctx.get("tool", "unknown")
@@ -119,7 +122,9 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
         dsl_error = None
         try:
             dsl_result = dsl_evaluate(ctx, data)
-            logger.info(f"DSL result: deny={dsl_result.get('deny')}, rules_hit={dsl_result.get('rules_hit')}")
+            logger.info(
+                f"DSL result: deny={dsl_result.get('deny')}, rules_hit={dsl_result.get('rules_hit')}"
+            )
             if span:
                 span.set_attribute("dsl.deny", dsl_result.get("deny", False))
                 span.set_attribute("dsl.rules_hit", str(dsl_result.get("rules_hit", [])))
@@ -145,7 +150,9 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             model_payload = {"text": text, "args": data if isinstance(data, dict) else None}
             model_result = router.score(model_payload)
 
-            logger.info(f"Model result: risk={model_result.get('risk')}, rationale={model_result.get('rationale')}")
+            logger.info(
+                f"Model result: risk={model_result.get('risk')}, rationale={model_result.get('rationale')}"
+            )
             if span:
                 span.set_attribute("model.risk", model_result.get("risk", 0.0))
                 span.set_attribute("model.rationale", model_result.get("rationale", "unknown"))
@@ -209,8 +216,8 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
         # 6. Send Slack alerts for high-severity denies
         try:
             if not decision.allow:
-                alert_worthy = (
-                    decision.risk >= 0.8 or any("pii" in rule.lower() for rule in decision.rules_hit)
+                alert_worthy = decision.risk >= 0.8 or any(
+                    "pii" in rule.lower() for rule in decision.rules_hit
                 )
 
                 if alert_worthy:

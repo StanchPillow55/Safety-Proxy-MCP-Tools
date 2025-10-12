@@ -5,21 +5,24 @@ import streamlit as st
 
 def render():
     """Render the documentation page."""
-    
+
     st.markdown('<h1 class="main-header">📖 Documentation</h1>', unsafe_allow_html=True)
-    
-    st.markdown("""
+
+    st.markdown(
+        """
     ## Safety-Proxy Dashboard
     
     Welcome to the Safety-Proxy Dashboard! This interface provides real-time monitoring,
     testing, and policy management for your MCP tool call security proxy.
-    """)
-    
+    """
+    )
+
     st.markdown("---")
-    
+
     # Dashboard tab
     with st.expander("📊 Dashboard", expanded=True):
-        st.markdown("""
+        st.markdown(
+            """
         ### Features
         
         - **Live Decisions**: View recent MCP tool call decisions with filtering
@@ -48,11 +51,13 @@ def render():
         - p95 latency ≤ 150ms
         - Exploit block rate ≥ 90%
         - False positive rate ≤ 1%
-        """)
-    
+        """
+        )
+
     # Demo Console tab
     with st.expander("🧪 Demo Console"):
-        st.markdown("""
+        st.markdown(
+            """
         ### Features
         
         - **Preset Examples**: Pre-configured benign and attack scenarios
@@ -72,11 +77,13 @@ def render():
         - Sensitive data is automatically redacted in responses
         - All requests are logged to the database
         - Attack examples demonstrate blocking effectiveness
-        """)
-    
+        """
+        )
+
     # Policy Editor tab
     with st.expander("📝 Policy Editor"):
-        st.markdown("""
+        st.markdown(
+            """
         ### Features
         
         - **DSL Editor**: Write and edit Python DSL policies
@@ -111,35 +118,42 @@ def render():
             }
         ]
         ```
-        """)
-    
+        """
+        )
+
     st.markdown("---")
-    
+
     # Quick Links
     st.subheader("🔗 Quick Links")
-    
+
     col1, col2, col3 = st.columns(3)
-    
+
     with col1:
-        st.markdown("""
+        st.markdown(
+            """
         **System**
         - [GitHub Repository](https://github.com/your-org/safety-proxy)
         - [API Documentation](http://localhost:8000/docs)
         - [Grafana Dashboards](http://localhost:3000)
-        """)
-    
+        """
+        )
+
     with col2:
-        st.markdown("""
+        st.markdown(
+            """
         **Resources**
         - [OWASP Top 10](https://owasp.org/Top10/)
         - [MCP Protocol](https://modelcontextprotocol.io)
         - [Policy Examples](https://github.com/your-org/safety-proxy/tree/main/policies)
-        """)
-    
+        """
+        )
+
     with col3:
-        st.markdown("""
+        st.markdown(
+            """
         **Support**
         - Report issues on GitHub
         - Check deployment logs
         - Review test suites
-        """)
+        """
+        )

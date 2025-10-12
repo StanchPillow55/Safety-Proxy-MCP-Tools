@@ -1,4 +1,3 @@
-import pytest
 from proxy.dsl import dsl_evaluate
 
 

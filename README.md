@@ -126,9 +126,11 @@ async with SafetyProxyShim(agent_id="my_agent") as shim:
 ### 3. Exploit Suite
 
 Located in `exploit/`:
-- `seeds/benign.json` - 5+ benign test cases
-- `seeds/attacks.json` - 8+ attack scenarios
+- `seeds/benign.jsonl` - 100+ benign test cases (JSONL format)
+- `seeds/attacks.jsonl` - 8+ attack scenarios (JSONL format)
 - `run.py` - Exploit runner with metrics
+
+**Note:** Test seeds are in JSONL (JSON Lines) format - one JSON object per line.
 
 ```bash
 # Run all tests
@@ -137,8 +139,14 @@ python exploit/run.py --mode all
 # Run only attacks
 python exploit/run.py --mode attack --count 10
 
+# Run smoke tests (smaller subset)
+python exploit/run.py --mode all --count 40
+
 # Generate JSON report
 python exploit/run.py --mode all --output report.json
+
+# Validate with CI assertions
+python scripts/ci_assert.py report.json --min-block 0.20 --max-fp 0.10
 ```
 
 **Metrics:**

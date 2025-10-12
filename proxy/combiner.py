@@ -3,10 +3,10 @@
 Implements fail-safe logic with precedence: OPA > DSL > Model
 """
 
-import os
 import logging
-from typing import Dict, Any, List, Optional, Tuple
+import os
 from enum import Enum
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -14,11 +14,14 @@ logger = logging.getLogger(__name__)
 RISK_THRESHOLD = float(os.getenv("RISK_THRESHOLD", "0.7"))
 
 # Allowlist tools that bypass deny on error (fail-open for these)
-ALLOWLIST_TOOLS = set(os.getenv("ALLOWLIST_TOOLS", "").split(",")) if os.getenv("ALLOWLIST_TOOLS") else set()
+ALLOWLIST_TOOLS = (
+    set(os.getenv("ALLOWLIST_TOOLS", "").split(",")) if os.getenv("ALLOWLIST_TOOLS") else set()
+)
 
 
 class DecisionSource(str, Enum):
     """Source of a deny decision."""
+
     OPA = "OPA"
     DSL = "DSL"
     MODEL = "MODEL"
@@ -28,7 +31,7 @@ class DecisionSource(str, Enum):
 
 class CombinerResult:
     """Result from decision combiner."""
-    
+
     def __init__(
         self,
         allow: bool,
@@ -39,7 +42,7 @@ class CombinerResult:
         opa_result: Optional[bool] = None,
         dsl_result: Optional[Dict[str, Any]] = None,
         model_result: Optional[Dict[str, Any]] = None,
-        error: Optional[str] = None
+        error: Optional[str] = None,
     ):
         self.allow = allow
         self.rationale = rationale
@@ -50,7 +53,7 @@ class CombinerResult:
         self.dsl_result = dsl_result
         self.model_result = model_result
         self.error = error
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary."""
         return {
@@ -62,42 +65,42 @@ class CombinerResult:
             "opa_result": self.opa_result,
             "dsl_result": self.dsl_result,
             "model_result": self.model_result,
-            "error": self.error
+            "error": self.error,
         }
 
 
 class DecisionCombiner:
     """
     Combines decisions from multiple safety systems.
-    
+
     Decision Logic:
     1. If OPA denies -> DENY (highest precedence)
     2. If DSL denies -> DENY
     3. If Model risk >= threshold -> DENY
     4. Otherwise -> ALLOW
-    
+
     Fail-Safe:
     - On error, default to DENY unless tool is in allowlist
     - Errors are logged but don't block the decision flow
     """
-    
+
     def __init__(
-        self,
-        risk_threshold: float = RISK_THRESHOLD,
-        allowlist_tools: Optional[set] = None
+        self, risk_threshold: float = RISK_THRESHOLD, allowlist_tools: Optional[set] = None
     ):
         """
         Initialize decision combiner.
-        
+
         Args:
             risk_threshold: Risk threshold for model-based deny (0-1)
             allowlist_tools: Set of tool names that fail-open on error
         """
         self.risk_threshold = risk_threshold
         self.allowlist_tools = allowlist_tools or ALLOWLIST_TOOLS
-        
-        logger.info(f"DecisionCombiner initialized: risk_threshold={risk_threshold}, allowlist={self.allowlist_tools}")
-    
+
+        logger.info(
+            f"DecisionCombiner initialized: risk_threshold={risk_threshold}, allowlist={self.allowlist_tools}"
+        )
+
     def combine(
         self,
         tool: str,
@@ -106,11 +109,11 @@ class DecisionCombiner:
         dsl_result: Optional[Dict[str, Any]] = None,
         dsl_error: Optional[str] = None,
         model_result: Optional[Dict[str, Any]] = None,
-        model_error: Optional[str] = None
+        model_error: Optional[str] = None,
     ) -> CombinerResult:
         """
         Combine results from OPA, DSL, and Model into final decision.
-        
+
         Args:
             tool: Tool name for allowlist checking
             opa_result: OPA allow/deny (True=allow, False=deny, None=error)
@@ -119,7 +122,7 @@ class DecisionCombiner:
             dsl_error: Error message from DSL
             model_result: Model scoring result dict
             model_error: Error message from Model
-            
+
         Returns:
             CombinerResult with final decision
         """
@@ -128,10 +131,10 @@ class DecisionCombiner:
         sources = []
         risk = 0.0
         error_messages = []
-        
+
         # Track if we have any valid results
         has_valid_result = False
-        
+
         # 1. Evaluate OPA (highest precedence)
         opa_deny = False
         if opa_error:
@@ -144,7 +147,7 @@ class DecisionCombiner:
                 rationale.append("OPA:deny")
                 sources.append(DecisionSource.OPA)
                 logger.info("OPA denied request")
-        
+
         # 2. Evaluate DSL
         dsl_deny = False
         if dsl_error:
@@ -156,13 +159,13 @@ class DecisionCombiner:
                 dsl_deny = True
                 rationale.append("DSL:deny")
                 sources.append(DecisionSource.DSL)
-                
+
                 # Add DSL rules hit
                 dsl_rules = dsl_result.get("rules_hit", [])
                 rules_hit.extend(dsl_rules)
-                
+
                 logger.info(f"DSL denied request: rules={dsl_rules}")
-        
+
         # 3. Evaluate Model
         model_deny = False
         if model_error:
@@ -171,20 +174,22 @@ class DecisionCombiner:
         elif model_result:
             has_valid_result = True
             risk = model_result.get("risk", 0.0)
-            
+
             if risk >= self.risk_threshold:
                 model_deny = True
                 rationale.append(f"MODEL:high_risk(risk={risk:.2f}>={self.risk_threshold})")
                 sources.append(DecisionSource.MODEL)
-                logger.info(f"Model denied request: risk={risk:.2f} >= threshold={self.risk_threshold}")
+                logger.info(
+                    f"Model denied request: risk={risk:.2f} >= threshold={self.risk_threshold}"
+                )
             else:
                 logger.info(f"Model passed: risk={risk:.2f} < threshold={self.risk_threshold}")
-        
+
         # 4. Fail-safe logic
         if not has_valid_result:
             # All systems failed - apply fail-safe
             is_allowlisted = tool in self.allowlist_tools
-            
+
             if is_allowlisted:
                 # Fail-open for allowlisted tools
                 allow = True
@@ -197,7 +202,7 @@ class DecisionCombiner:
                 rationale = ["ERROR:all_systems_failed_deny_by_default"]
                 sources = [DecisionSource.ERROR_DENY]
                 logger.error("All systems failed, denying by default (fail-safe)")
-            
+
             return CombinerResult(
                 allow=allow,
                 rationale=rationale,
@@ -207,9 +212,9 @@ class DecisionCombiner:
                 opa_result=opa_result,
                 dsl_result=dsl_result,
                 model_result=model_result,
-                error="; ".join(error_messages) if error_messages else None
+                error="; ".join(error_messages) if error_messages else None,
             )
-        
+
         # 5. Combine decisions with precedence: OPA > DSL > Model
         if opa_deny or dsl_deny or model_deny:
             allow = False
@@ -217,7 +222,7 @@ class DecisionCombiner:
             allow = True
             rationale.append("ALLOW:all_checks_passed")
             sources.append(DecisionSource.ALLOW)
-        
+
         # Construct final result
         result = CombinerResult(
             allow=allow,
@@ -228,26 +233,26 @@ class DecisionCombiner:
             opa_result=opa_result,
             dsl_result=dsl_result,
             model_result=model_result,
-            error="; ".join(error_messages) if error_messages else None
+            error="; ".join(error_messages) if error_messages else None,
         )
-        
+
         logger.info(f"Decision: allow={allow}, rationale={rationale}, risk={risk:.2f}")
-        
+
         return result
-    
+
     def update_threshold(self, new_threshold: float) -> None:
         """Update risk threshold dynamically."""
         if not 0.0 <= new_threshold <= 1.0:
             raise ValueError(f"Threshold must be between 0 and 1, got {new_threshold}")
-        
+
         logger.info(f"Updating risk threshold: {self.risk_threshold} -> {new_threshold}")
         self.risk_threshold = new_threshold
-    
+
     def add_allowlist_tool(self, tool: str) -> None:
         """Add a tool to the allowlist."""
         self.allowlist_tools.add(tool)
         logger.info(f"Added tool to allowlist: {tool}")
-    
+
     def remove_allowlist_tool(self, tool: str) -> None:
         """Remove a tool from the allowlist."""
         self.allowlist_tools.discard(tool)

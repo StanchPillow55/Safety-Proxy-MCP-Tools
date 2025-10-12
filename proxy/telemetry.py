@@ -1,9 +1,9 @@
 import os
+
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
 
 # Try to import OTLP exporters (HTTP first, then gRPC). Not all environments have both packages.
 try:

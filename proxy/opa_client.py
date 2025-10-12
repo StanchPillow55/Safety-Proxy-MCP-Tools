@@ -1,9 +1,10 @@
 # app/opa_client.py
 import os
-import time
-import httpx
 import threading
+import time
 from typing import Any
+
+import httpx
 
 OPA_URL = os.getenv("OPA_URL", "http://localhost:8181")
 POLICY_DIR = os.getenv("POLICY_DIR", "policies/rego")

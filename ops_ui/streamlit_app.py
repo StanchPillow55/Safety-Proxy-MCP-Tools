@@ -1,15 +1,13 @@
 import os
-import json
 import time
 from typing import Optional
 
-import pandas as pd
-import streamlit as st
-import plotly.express as px
-from sqlalchemy import create_engine, text
-import httpx as _httpx
 import httpx
-
+import httpx as _httpx
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+from sqlalchemy import create_engine, text
 
 st.set_page_config(page_title="Ops UI - Safety Proxy", layout="wide")
 
@@ -96,13 +94,15 @@ def main():
         if not ready:
             st.warning("Connected to proxy DB but tables not yet created. Try again in a moment.")
     else:
-        st.info("Using local DATABASE_URL; set PROXY_URL to point to running proxy to use the same DB")
+        st.info(
+            "Using local DATABASE_URL; set PROXY_URL to point to running proxy to use the same DB"
+        )
 
     st.sidebar.header("Filters")
     agent_id = st.sidebar.text_input("Agent ID")
     tool = st.sidebar.text_input("Tool")
     op = st.sidebar.text_input("Op")
-    allow_opt = st.sidebar.selectbox("Allow", ["all", "allow", "deny"]) 
+    allow_opt = st.sidebar.selectbox("Allow", ["all", "allow", "deny"])
     limit = st.sidebar.number_input("Rows", min_value=10, max_value=10000, value=500)
 
     where_clauses = []
@@ -141,7 +141,9 @@ def main():
         csv = df.to_csv(index=False)
         json_text = df.to_json(orient="records", date_format="iso")
         st.download_button("Export CSV", csv, file_name="decisions.csv", mime="text/csv")
-        st.download_button("Export JSON", json_text, file_name="decisions.json", mime="application/json")
+        st.download_button(
+            "Export JSON", json_text, file_name="decisions.json", mime="application/json"
+        )
 
     with col2:
         st.subheader("Quick stats")

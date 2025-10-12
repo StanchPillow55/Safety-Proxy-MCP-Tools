@@ -1,8 +1,5 @@
-import os
-import tempfile
+from proxy.db import init_db
 from proxy.decision_engine import evaluate_request
-from proxy.db import init_db, engine
-from proxy.models import Decision
 
 
 def test_decision_dsl_denies(tmp_path, monkeypatch):

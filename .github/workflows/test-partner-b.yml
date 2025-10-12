@@ -32,7 +32,7 @@ jobs:
     
     - name: Run model adapter tests
       run: |
-        pytest models/test_adapters.py -v --cov=models
+        pytest models/test_adapters.py -v --cov=models --cov-report=xml
     
     - name: Upload coverage
       uses: codecov/codecov-action@v3
@@ -74,8 +74,17 @@ jobs:
     
     - name: Validate exploit seeds
       run: |
-        python -c "import json; json.load(open('exploit/seeds/benign.json'))"
-        python -c "import json; json.load(open('exploit/seeds/attacks.json'))"
+        python - <<'PY'
+        import json, sys
+        for p in ["exploit/seeds/benign.jsonl","exploit/seeds/attacks.jsonl"]:
+            with open(p) as f:
+                count = 0
+                for i, line in enumerate(f, 1):
+                    if line.strip():
+                        json.loads(line)
+                        count += 1
+            print(f"✅ {p}: {count} valid entries")
+        PY
     
     - name: Run exploit suite (smoke test)
       run: |

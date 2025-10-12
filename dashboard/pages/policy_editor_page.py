@@ -2,32 +2,35 @@
 Policy editor page for editing and testing DSL policies.
 """
 
-import streamlit as st
 import sys
 from pathlib import Path
 
+import streamlit as st
+
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from dashboard.utils import test_policy, redact_dict, check_proxy_health
+from dashboard.utils import test_policy
 
 
 def render():
     """Render the policy editor page."""
-    
+
     st.markdown('<h1 class="main-header">📝 Policy Editor</h1>', unsafe_allow_html=True)
-    
-    st.markdown("""
+
+    st.markdown(
+        """
     Edit and test DSL policies before deployment. Policies are validated and tested 
     before being applied to the system.
-    """)
-    
+    """
+    )
+
     st.warning("⚠️ **Note:** This is a test-only editor. Policies are not automatically deployed.")
-    
+
     st.markdown("---")
-    
+
     # Policy editor
     st.subheader("Edit Policy")
-    
+
     policy_content = st.text_area(
         "Policy Content (Python DSL)",
         height=300,
@@ -51,16 +54,16 @@ def evaluate(envelope):
     # Allow by default
     return {"allow": True, "rule": "allow_default"}
 """,
-        help="Write your policy in Python DSL format"
+        help="Write your policy in Python DSL format",
     )
-    
+
     st.markdown("---")
-    
+
     # Test cases
     st.subheader("Test Cases")
-    
+
     st.markdown("Define test cases to validate your policy:")
-    
+
     test_cases_text = st.text_area(
         "Test Cases (JSON)",
         height=200,
@@ -76,35 +79,36 @@ def evaluate(envelope):
         "expected": {"allow": false}
     }
 ]""",
-        help="Define test cases as JSON array"
+        help="Define test cases as JSON array",
     )
-    
+
     # Test button
     if st.button("🧪 Test Policy", type="primary"):
         try:
             import json
+
             test_cases = json.loads(test_cases_text)
-            
+
             with st.spinner("Testing policy..."):
                 result = test_policy(policy_content, test_cases)
-            
+
             if result.get("valid"):
                 st.success("✅ Policy is valid!")
-                
+
                 # Show test results
                 st.subheader("Test Results")
-                
+
                 for test_result in result.get("results", []):
                     test_name = test_result.get("name", "unknown")
                     passed = test_result.get("passed", False)
-                    
+
                     if passed:
                         st.success(f"✅ {test_name}: PASSED")
                     else:
                         st.error(f"❌ {test_name}: FAILED")
                         st.write(f"Expected: {test_result.get('expected')}")
                         st.write(f"Got: {test_result.get('actual')}")
-                
+
                 # Show stats
                 stats = result.get("stats", {})
                 col1, col2, col3 = st.columns(3)
@@ -114,20 +118,21 @@ def evaluate(envelope):
                     st.metric("Passed", stats.get("passed", 0))
                 with col3:
                     st.metric("Failed", stats.get("failed", 0))
-                
+
             else:
                 st.error(f"❌ Policy validation failed: {result.get('error', 'Unknown error')}")
-                
+
         except json.JSONDecodeError as e:
             st.error(f"Invalid JSON in test cases: {e}")
         except Exception as e:
             st.error(f"Error: {e}")
-    
+
     st.markdown("---")
-    
+
     # Documentation
     with st.expander("📖 DSL Policy Documentation"):
-        st.markdown("""
+        st.markdown(
+            """
         ### Policy DSL Format
         
         Policies are Python functions that evaluate MCP envelopes:
@@ -153,4 +158,5 @@ def evaluate(envelope):
         - Use descriptive rule names
         - Test thoroughly before deployment
         - Consider fail-safe defaults
-        """)
+        """
+        )
