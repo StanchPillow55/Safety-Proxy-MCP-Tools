@@ -16,6 +16,7 @@ pytest
 
 # Optional DB drivers (uncomment if moving off SQLite)
 # psycopg[binary]  # PostgreSQL
+psycopg2-binary
 
 # Optional performance/JSON extras
 # orjson

@@ -81,8 +81,8 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
     policy_bundle_sha256, sources, opa_result, dsl_result, model_result, error, error_message
     """
     # Extract context and data
-    ctx = payload.context.model_dump() if hasattr(payload.context, "model_dump") else getattr(payload, "context", payload.get("context", {}))
-    data = getattr(payload, "input", payload.get("input", {}))
+    ctx = payload.context.model_dump() if hasattr(payload.context, "model_dump") else payload.context
+    data = payload.input if hasattr(payload, "input") else {}
 
     tool = ctx.get("tool", "unknown")
     agent_id = ctx.get("agent_id", "unknown")
