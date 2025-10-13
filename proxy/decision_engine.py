@@ -23,6 +23,7 @@ from proxy.db import get_session
 from proxy.dsl import dsl_evaluate
 from proxy.models import Decision as DecisionModel
 from proxy.opa_client import opa_allow
+from proxy.policy_manager import get_policy_manager
 from proxy.slack import SlackNotifier
 
 logger = logging.getLogger(__name__)
@@ -56,23 +57,17 @@ def get_combiner() -> DecisionCombiner:
 
 
 def compute_policy_sha() -> str:
-    """Compute SHA256 hash of current policy bundle (short form)."""
+    """Get SHA256 hash of current policy bundle from PolicyManager.
+    
+    Returns the full 64-character SHA256 hash for cryptographic verification.
+    """
     try:
-        policy_dir = os.getenv("POLICY_DIR", "policies/rego")
-        if not os.path.exists(policy_dir):
-            return "unknown"
-
-        hasher = hashlib.sha256()
-        for fname in sorted(os.listdir(policy_dir)):
-            if fname.endswith(".rego"):
-                fpath = os.path.join(policy_dir, fname)
-                with open(fpath, "rb") as f:
-                    hasher.update(f.read())
-
-        return hasher.hexdigest()[:16]
+        policy_manager = get_policy_manager()
+        bundle_hash = policy_manager.get_bundle_hash()
+        return bundle_hash
     except Exception as e:
-        logger.warning(f"Failed to compute policy SHA: {e}")
-        return "error"
+        logger.warning(f"Failed to get policy bundle hash: {e}")
+        return "unknown"
 
 
 def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[str, Any]:
