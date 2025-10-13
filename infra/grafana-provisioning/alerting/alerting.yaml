@@ -1,0 +1,69 @@
+apiVersion: 1
+
+# Contact points define where notifications are sent
+contactPoints:
+  - orgId: 1
+    name: Slack Alerts
+    receivers:
+      - uid: slack_contact
+        type: slack
+        settings:
+          # Webhook URL will be loaded from environment variable or Vault in production
+          # For development, set SLACK_WEBHOOK_URL in .env.local
+          url: ${SLACK_WEBHOOK_URL}
+          username: Safety-Proxy Alerts
+          icon_emoji: ":shield:"
+          title: "{{ .GroupLabels.alertname }}"
+          text: |
+            {{ range .Alerts }}
+            *Alert:* {{ .Labels.alertname }}
+            *Severity:* {{ .Labels.severity }}
+            *Summary:* {{ .Annotations.summary }}
+            *Description:* {{ .Annotations.description }}
+            {{ if .Annotations.runbook_url }}*Runbook:* {{ .Annotations.runbook_url }}{{ end }}
+            {{ end }}
+        disableResolveMessage: false
+
+# Notification policies route alerts to contact points
+policies:
+  - orgId: 1
+    receiver: Slack Alerts
+    group_by: ['alertname', 'severity']
+    group_wait: 10s
+    group_interval: 5m
+    repeat_interval: 4h
+    routes:
+      # Critical alerts - faster notification
+      - receiver: Slack Alerts
+        matchers:
+          - severity = critical
+        group_wait: 5s
+        group_interval: 2m
+        repeat_interval: 1h
+        continue: false
+      
+      # Warning alerts - standard notification
+      - receiver: Slack Alerts
+        matchers:
+          - severity = warning
+        group_wait: 10s
+        group_interval: 5m
+        repeat_interval: 4h
+        continue: false
+      
+      # Info alerts - slower notification, lower frequency
+      - receiver: Slack Alerts
+        matchers:
+          - severity = info
+        group_wait: 30s
+        group_interval: 10m
+        repeat_interval: 12h
+        continue: false
+
+# Alert rules are loaded from separate files
+groups:
+  - orgId: 1
+    name: Safety-Proxy SLO Alerts
+    folder: Alerts
+    interval: 1m
+    rules: []

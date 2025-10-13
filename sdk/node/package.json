@@ -1,0 +1,53 @@
+{
+  "name": "@safety-proxy/sdk",
+  "version": "1.0.0",
+  "description": "Node.js SDK for Safety-Proxy MCP integration",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "test": "jest",
+    "lint": "eslint src --ext .ts",
+    "format": "prettier --write \"src/**/*.ts\"",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "safety",
+    "proxy",
+    "mcp",
+    "ai",
+    "security",
+    "policy"
+  ],
+  "author": "Safety-Proxy Team",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-org/safety-proxy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-org/safety-proxy/issues"
+  },
+  "homepage": "https://github.com/your-org/safety-proxy#readme",
+  "dependencies": {
+    "axios": "^1.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@typescript-eslint/eslint-plugin": "^6.13.0",
+    "@typescript-eslint/parser": "^6.13.0",
+    "eslint": "^8.54.0",
+    "jest": "^29.7.0",
+    "prettier": "^3.1.0",
+    "typescript": "^5.3.0"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}

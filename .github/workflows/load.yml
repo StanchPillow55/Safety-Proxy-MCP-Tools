@@ -1,0 +1,273 @@
+name: Load Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+  schedule:
+    # Run weekly on Sundays at 3 AM UTC
+    - cron: '0 3 * * 0'
+
+jobs:
+  load-test:
+    name: Load Test with Locust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: safetyproxy
+          POSTGRES_PASSWORD: devpassword
+          POSTGRES_DB: safetyproxy
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-dev.txt
+    
+    - name: Start proxy server
+      run: |
+        python proxy_server.py > proxy.log 2>&1 &
+        echo $! > proxy.pid
+        
+        # Wait for proxy to be ready (max 30 seconds)
+        for i in {1..30}; do
+          if curl -sf http://127.0.0.1:8000/healthz > /dev/null 2>&1; then
+            echo "✅ Proxy is ready"
+            break
+          fi
+          echo "Waiting for proxy... ($i/30)"
+          sleep 1
+        done
+        
+        # Final health check
+        curl -sf http://127.0.0.1:8000/healthz || (echo "❌ Proxy failed to start" && cat proxy.log && exit 1)
+      env:
+        DATABASE_URL: postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy
+        REDIS_URL: redis://localhost:6379/0
+        PROXY_HOST: 0.0.0.0
+        PROXY_PORT: 8000
+        MODEL_TIMEOUT_MS: 5000
+    
+    - name: Run load test with Locust
+      id: load
+      run: |
+        # Create artifacts directory
+        mkdir -p artifacts
+        
+        echo "🚀 Starting Locust load test..."
+        echo "Configuration:"
+        echo "  - Users: 50"
+        echo "  - Spawn rate: 10 users/second"
+        echo "  - Duration: 5 minutes"
+        echo "  - Host: http://127.0.0.1:8000"
+        echo ""
+        
+        # Run Locust in headless mode
+        locust -f exploit/load_test.py \
+          --host=http://127.0.0.1:8000 \
+          --users 50 \
+          --spawn-rate 10 \
+          --run-time 5m \
+          --headless \
+          --html artifacts/load-test-report.html \
+          --json artifacts/load-test-stats.json \
+          --csv artifacts/load-test \
+          --stop-timeout 10
+        
+        # Capture exit code
+        LOCUST_EXIT=$?
+        echo "locust_exit_code=$LOCUST_EXIT" >> $GITHUB_OUTPUT
+        
+        # Always continue to processing step
+        exit 0
+      continue-on-error: true
+    
+    - name: Process load test results
+      if: always()
+      run: |
+        # Parse Locust stats and create summary
+        python - <<'PYTHON'
+        import json
+        import sys
+        from pathlib import Path
+        
+        stats_file = Path("artifacts/load-test-stats.json")
+        if not stats_file.exists():
+            print("⚠️  Load test stats not found")
+            sys.exit(1)
+        
+        with open(stats_file) as f:
+            stats = json.load(f)
+        
+        # Extract aggregated stats
+        total_stats = None
+        for stat in stats:
+            if stat.get("name") == "Aggregated":
+                total_stats = stat
+                break
+        
+        if not total_stats:
+            print("⚠️  No aggregated stats found")
+            sys.exit(1)
+        
+        # Calculate metrics
+        total_requests = total_stats.get("num_requests", 0)
+        total_failures = total_stats.get("num_failures", 0)
+        error_rate = total_failures / total_requests if total_requests > 0 else 1.0
+        
+        avg_response_time = total_stats.get("average_response_time", 0)
+        p95_response_time = total_stats.get("response_time_percentile_95", 0)
+        p99_response_time = total_stats.get("response_time_percentile_99", 0)
+        
+        requests_per_sec = total_stats.get("requests_per_second", 0)
+        
+        # Create report JSON for threshold validation
+        report = {
+            "stats": {
+                "total_requests": total_requests,
+                "total_failures": total_failures,
+                "error_rate": error_rate,
+                "requests_per_second": requests_per_sec,
+                "average_response_time": avg_response_time,
+                "response_time_p95": p95_response_time,
+                "response_time_p99": p99_response_time
+            }
+        }
+        
+        with open("artifacts/load-report.json", "w") as f:
+            json.dump(report, f, indent=2)
+        
+        print("\n" + "=" * 70)
+        print("LOAD TEST RESULTS")
+        print("=" * 70)
+        print(f"Total requests: {total_requests}")
+        print(f"Total failures: {total_failures}")
+        print(f"Error rate: {error_rate:.2%}")
+        print(f"Requests/sec: {requests_per_sec:.2f}")
+        print(f"Avg response time: {avg_response_time:.1f}ms")
+        print(f"P95 response time: {p95_response_time:.1f}ms")
+        print(f"P99 response time: {p99_response_time:.1f}ms")
+        print("=" * 70)
+        PYTHON
+    
+    - name: Enforce load test thresholds
+      if: always()
+      run: |
+        # Enforce SLO thresholds for load tests
+        # P95 latency ≤150ms, error rate <1%
+        python scripts/ci_assert.py artifacts/load-report.json \
+          --type load \
+          --p95 150 \
+          --max-error 0.01 \
+          --output artifacts/load-threshold-summary.md
+        
+        if [ $? -ne 0 ]; then
+          echo "❌ LOAD TEST THRESHOLDS FAILED - PR WILL BE BLOCKED"
+          exit 1
+        fi
+      continue-on-error: false
+    
+    - name: Display load test summary
+      if: always()
+      run: |
+        if [ -f artifacts/load-threshold-summary.md ]; then
+          cat artifacts/load-threshold-summary.md
+        fi
+    
+    - name: Upload load test artifacts
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: load-test-results-${{ github.sha }}
+        path: |
+          artifacts/load-test-report.html
+          artifacts/load-test-stats.json
+          artifacts/load-report.json
+          artifacts/load-threshold-summary.md
+          artifacts/load-test_stats.csv
+          artifacts/load-test_stats_history.csv
+          artifacts/load-test_failures.csv
+          proxy.log
+        retention-days: 90
+    
+    - name: Comment PR with load test results
+      if: github.event_name == 'pull_request' && always()
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          
+          let summary = '# ⚡ Load Test Results\n\n';
+          
+          try {
+            const report = JSON.parse(fs.readFileSync('artifacts/load-report.json', 'utf8'));
+            const stats = report.stats;
+            
+            summary += `## Load Test Configuration\n\n`;
+            summary += `- **Users**: 50\n`;
+            summary += `- **Spawn Rate**: 10 users/second\n`;
+            summary += `- **Duration**: 5 minutes\n\n`;
+            
+            summary += `## Performance Metrics\n\n`;
+            summary += `- **Total Requests**: ${stats.total_requests}\n`;
+            summary += `- **Requests/sec**: ${stats.requests_per_second.toFixed(2)}\n`;
+            summary += `- **Error Rate**: ${(stats.error_rate * 100).toFixed(2)}% ${stats.error_rate <= 0.01 ? '✅' : '❌'} (target: <1%)\n\n`;
+            
+            summary += `## Latency Metrics\n\n`;
+            summary += `- **Average**: ${stats.average_response_time.toFixed(1)}ms\n`;
+            summary += `- **P95**: ${stats.response_time_p95.toFixed(1)}ms ${stats.response_time_p95 <= 150 ? '✅' : '❌'} (target: ≤150ms)\n`;
+            summary += `- **P99**: ${stats.response_time_p99.toFixed(1)}ms\n\n`;
+            
+            const thresholdsmet = stats.error_rate <= 0.01 && stats.response_time_p95 <= 150;
+            summary += `## Status\n\n`;
+            summary += thresholdsmet ? '✅ **All thresholds met!**' : '❌ **Some thresholds failed - PR will be blocked**';
+            
+            summary += `\n\n📊 [View detailed HTML report](../artifacts/load-test-results-${context.sha}/load-test-report.html)`;
+          } catch (error) {
+            summary += `⚠️ Could not parse report: ${error.message}`;
+          }
+          
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: summary
+          });
+    
+    - name: Cleanup
+      if: always()
+      run: |
+        if [ -f proxy.pid ]; then
+          kill $(cat proxy.pid) 2>/dev/null || true
+        fi

@@ -30,7 +30,17 @@ def main():
         host = os.getenv("PROXY_HOST", "0.0.0.0")
         port = int(os.getenv("PROXY_PORT", "8000"))
         reload = os.getenv("PROXY_RELOAD", "false").lower() == "true"
-        workers = int(os.getenv("PROXY_WORKERS", "1"))
+        
+        # Worker configuration optimized for high throughput
+        # Default: 2 * CPU cores + 1 (common formula for I/O-bound apps)
+        import multiprocessing
+        cpu_count = multiprocessing.cpu_count()
+        default_workers = (2 * cpu_count) + 1
+        workers = int(os.getenv("PROXY_WORKERS", str(default_workers)))
+        
+        # Limit worker processes
+        limit_max_requests = int(os.getenv("PROXY_MAX_REQUESTS", "10000"))
+        limit_max_requests_jitter = int(os.getenv("PROXY_MAX_REQUESTS_JITTER", "1000"))
 
         logger.info("=" * 70)
         logger.info("  Safety-Proxy Server Starting")
@@ -38,10 +48,11 @@ def main():
         logger.info(f"Host: {host}")
         logger.info(f"Port: {port}")
         logger.info(f"Reload: {reload}")
-        logger.info(f"Workers: {workers}")
+        logger.info(f"Workers: {workers} (CPUs: {cpu_count})")
+        logger.info(f"Max requests per worker: {limit_max_requests} ±{limit_max_requests_jitter}")
         logger.info("=" * 70)
 
-        # Start server
+        # Start server with optimized settings
         uvicorn.run(
             app,
             host=host,
@@ -49,6 +60,11 @@ def main():
             reload=reload,
             workers=workers if not reload else 1,
             log_level=os.getenv("PROXY_LOG_LEVEL", "info").lower(),
+            # Performance optimizations
+            limit_max_requests=limit_max_requests if not reload else None,
+            limit_max_requests_jitter=limit_max_requests_jitter if not reload else None,
+            backlog=int(os.getenv("PROXY_BACKLOG", "2048")),
+            timeout_keep_alive=int(os.getenv("PROXY_KEEP_ALIVE", "5")),
         )
 
     except KeyboardInterrupt:

@@ -11,12 +11,15 @@ class Decision(Base):
 
     Records every decision made by the safety proxy with full context
     for audit, analysis, and compliance purposes.
+    
+    Multi-tenant support: tenant_id provides data partitioning.
     """
 
     __tablename__ = "decisions"
 
     id = Column(Integer, primary_key=True, index=True)
     ts = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    tenant_id = Column(String, nullable=False, default="default", index=True)  # Tenant for data partitioning
     agent_id = Column(String, nullable=True, index=True)
     tool = Column(String, nullable=True, index=True)
     op = Column(String, nullable=True)
@@ -30,9 +33,11 @@ class Decision(Base):
     span_id = Column(String, nullable=True)  # OTEL span ID
     policy_sha = Column(String, nullable=True, index=True)  # Policy bundle SHA256
 
-    # Composite indexes for common queries
+    # Composite indexes for common queries including tenant partitioning
     __table_args__ = (
-        Index("idx_ts_agent", "ts", "agent_id"),
-        Index("idx_ts_allow", "ts", "allow"),
-        Index("idx_trace_span", "trace_id", "span_id"),
+        Index("idx_tenant_ts", "tenant_id", "ts"),  # Tenant-scoped time queries
+        Index("idx_tenant_agent", "tenant_id", "agent_id"),  # Tenant-scoped agent queries
+        Index("idx_ts_agent", "ts", "agent_id"),  # Legacy index
+        Index("idx_ts_allow", "ts", "allow"),  # Legacy index
+        Index("idx_trace_span", "trace_id", "span_id"),  # Trace correlation
     )

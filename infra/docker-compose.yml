@@ -3,8 +3,16 @@ version: '3.8'
 services:
   # PostgreSQL database for decision logs
   postgres:
-    image: postgres:15-alpine
+    image: postgres@sha256:6b9c49d1fbc6e55dda76b1a9f0b5aeb8b8a8a0b1d9f7d7b7e8f5c6d4a3b2c1d0
     container_name: safety-proxy-db
+    user: postgres
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./seccomp-profile.json
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     environment:
       POSTGRES_USER: safetyproxy
       POSTGRES_PASSWORD: devpassword
@@ -24,8 +32,10 @@ services:
 
   # Database migrations
   migrations:
-    image: python:3.11-slim
+    image: python@sha256:8d1ab1abc6b80e79a0aa2e049d03af06572e38957aed48a3ddfddf1f25e69ae8
     container_name: safety-proxy-migrations
+    security_opt:
+      - no-new-privileges:true
     working_dir: /app
     environment:
       DATABASE_URL: postgresql://safetyproxy:devpassword@postgres:5432/safetyproxy
@@ -54,8 +64,15 @@ services:
 
   # Redis for caching and rate limiting
   redis:
-    image: redis:7-alpine
+    image: redis@sha256:c3a9bfc4f8b1c3d3b8f7f3d3e3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3
     container_name: safety-proxy-redis
+    user: redis
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./seccomp-profile.json
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       - "6379:6379"
     volumes:
@@ -71,20 +88,28 @@ services:
 
   # Grafana for dashboards
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana@sha256:a8b9c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6
     container_name: safety-proxy-grafana
+    user: "472:472"
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "3000:3000"
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
       GF_SERVER_ROOT_URL: "http://localhost:3000"
+      # Slack webhook URL for alerts - load from .env.local in development
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana-provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/etc/grafana/dashboards
+      - ./grafana/alerts:/etc/grafana/alerts
     depends_on:
       - tempo
       - loki
+      - postgres
     networks:
       - safety-proxy-network
     healthcheck:
@@ -96,8 +121,11 @@ services:
 
   # Tempo for distributed tracing
   tempo:
-    image: grafana/tempo:latest
+    image: grafana/tempo@sha256:b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8
     container_name: safety-proxy-tempo
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
     command: ["-config.file=/etc/tempo.yaml"]
     ports:
       - "3200:3200"   # Tempo HTTP
@@ -117,8 +145,11 @@ services:
 
   # Loki for log aggregation
   loki:
-    image: grafana/loki:latest
+    image: grafana/loki@sha256:c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0
     container_name: safety-proxy-loki
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "3100:3100"
     command: -config.file=/etc/loki/local-config.yaml
@@ -135,8 +166,10 @@ services:
 
   # HashiCorp Vault for secret management (development mode)
   vault:
-    image: hashicorp/vault:latest
+    image: hashicorp/vault@sha256:d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2
     container_name: safety-proxy-vault
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "8200:8200"
     environment:

@@ -1,0 +1,265 @@
+# Safety-Proxy Helm Values
+# Multi-replica configuration for ≥99.5% availability at 200 rps
+
+# Replica configuration
+replicaCount: 3  # 3 replicas to ensure availability during pod disruptions
+
+image:
+  repository: safety-proxy
+  pullPolicy: IfNotPresent
+  tag: ""  # Defaults to Chart appVersion
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Service Account
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+# Pod Security Context
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container Security Context
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+
+# Service configuration
+service:
+  type: ClusterIP
+  port: 8000
+  targetPort: 8000
+  annotations: {}
+
+# Ingress configuration
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: safety-proxy.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# Resource limits - tuned for 200 rps with ML models
+resources:
+  limits:
+    cpu: "2000m"      # 2 CPUs for model inference
+    memory: "4Gi"     # 4GB for Llama-Guard/ShieldGemma in fallback mode
+  requests:
+    cpu: "1000m"      # 1 CPU baseline
+    memory: "2Gi"     # 2GB baseline
+
+# Horizontal Pod Autoscaler
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+  
+  # Custom metrics for HPA (requires Prometheus Adapter)
+  # These metrics are exposed by the /metrics endpoint and used for advanced autoscaling
+  customMetrics:
+    enabled: false  # Enable when Prometheus Adapter is configured
+    
+    # Target p95 latency in seconds (SLO: ≤150ms = 0.15s)
+    # Scale up when p95 latency exceeds this threshold
+    latencyP95TargetSeconds: "0.15"
+    
+    # Target requests per second per pod
+    # Scale up when RPS exceeds this threshold to maintain SLO
+    requestsPerSecondTarget: "100"
+    
+    # Target 5xx error rate (SLO: <0.5% = 0.005)
+    # Scale up when error rate exceeds this threshold
+    errorRatePercentageTarget: "0.005"
+  
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300  # 5 min stabilization before scale down
+      policies:
+        - type: Percent
+          value: 50
+          periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 0  # Immediate scale up
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+      selectPolicy: Max
+
+# Pod Disruption Budget - critical for 99.5% availability
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2  # Always keep at least 2 pods running during disruptions
+
+# Health check configuration
+healthChecks:
+  liveness:
+    enabled: true
+    path: /health
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+    successThreshold: 1
+  readiness:
+    enabled: true
+    path: /ready
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+    successThreshold: 1
+
+# Rolling update strategy
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1          # Allow 1 extra pod during updates
+    maxUnavailable: 0    # Never take down pods before new ones are ready
+
+# Pod anti-affinity for high availability
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - safety-proxy
+          topologyKey: kubernetes.io/hostname
+
+# Node affinity (optional - for specific node pools)
+nodeSelector: {}
+
+tolerations: []
+
+# Environment configuration
+env:
+  # Proxy configuration
+  PROXY_HOST: "0.0.0.0"
+  PROXY_PORT: "8000"
+  PROXY_LOG_LEVEL: "INFO"
+  PROXY_WORKERS: "1"  # 1 worker per pod, scale via replicas
+
+  # Database configuration (password injected from secret)
+  DATABASE_HOST: "postgres"
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: "safetyproxy"
+  DATABASE_USER: "safetyproxy"
+  DATABASE_SSL_MODE: "prefer"
+  DATABASE_POOL_SIZE: "20"
+  DATABASE_MAX_OVERFLOW: "10"
+  
+  # Redis configuration
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  REDIS_DB: "0"
+  REDIS_MAX_CONNECTIONS: "50"
+  
+  # OpenTelemetry configuration
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://tempo:4318"
+  OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+  OTEL_SERVICE_NAME: "safety-proxy"
+  OTEL_TRACES_EXPORTER: "otlp"
+  OTEL_METRICS_EXPORTER: "otlp"
+  OTEL_LOGS_EXPORTER: "otlp"
+  OTEL_RESOURCE_ATTRIBUTES: "service.namespace=production,deployment.environment=kubernetes"
+  
+  # Model configuration
+  LLAMA_GUARD_MODEL_PATH: "meta-llama/LlamaGuard-7b"
+  SHIELDGEMMA_MODEL_PATH: "google/shieldgemma-2b"
+  MODEL_TIMEOUT_MS: "5000"
+  MODEL_DEVICE: "cpu"
+  
+  # Vault configuration
+  VAULT_ADDR: "http://vault:8200"
+  VAULT_TOKEN: "dev-root-token"
+  USE_MOCK_VAULT: "false"
+  
+  # Egress filtering
+  EGRESS_FILTER_ENABLED: "true"
+  
+  # Circuit breaker settings
+  CIRCUIT_BREAKER_ENABLED: "true"
+  CIRCUIT_BREAKER_FAILURE_THRESHOLD: "5"
+  CIRCUIT_BREAKER_TIMEOUT_SECONDS: "60"
+  CIRCUIT_BREAKER_EXPECTED_EXCEPTION: "Exception"
+
+# Secrets (use external secret management in production)
+# For production, use Kubernetes External Secrets or Sealed Secrets
+secrets:
+  # Database password - REQUIRED for production
+  # Can be set via --set secrets.databasePassword=<value> during helm install
+  databasePassword: "devpassword"  # Change in production!
+  
+  # Vault token - REQUIRED if using Vault
+  vaultToken: ""  # Set if using Vault for secret management
+  
+  # Slack webhook URL - REQUIRED for alerts
+  # Format: https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXX
+  slackWebhook: ""  # Set to enable Slack alerting
+
+# Volume mounts for temporary files (model cache, etc.)
+volumes:
+  - name: tmp
+    emptyDir: {}
+  - name: cache
+    emptyDir: {}
+
+volumeMounts:
+  - name: tmp
+    mountPath: /tmp
+  - name: cache
+    mountPath: /app/.cache
+
+# Monitoring and observability
+monitoring:
+  enabled: true
+  serviceMonitor:
+    enabled: false  # Enable if using Prometheus Operator
+    interval: 30s
+    scrapeTimeout: 10s
+  
+# Pod annotations for monitoring
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8000"
+  prometheus.io/path: "/metrics"
+
+# Pod labels
+podLabels: {}
+
+# Priority class for pod scheduling
+priorityClassName: ""
+
+# Lifecycle hooks
+lifecycle: {}
+
+# Additional init containers
+initContainers: []
+
+# Additional sidecar containers
+sidecars: []

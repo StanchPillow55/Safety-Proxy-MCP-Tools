@@ -15,6 +15,7 @@ Safety-Proxy intercepts MCP tool calls from AI agents, evaluates them against se
 - 🛡️ Policy-as-code enforcement (OPA Rego + Python DSL)
 - 🤖 AI safety model integration (Llama-Guard, ShieldGemma)
 - 📊 OpenTelemetry traces with Grafana dashboards
+- 📈 Prometheus metrics and SLO-based autoscaling
 - 🔍 Exploit suite with ≥90% block rate
 - ⚡ ≤150ms p95 latency overhead
 - 🏗️ Free-tier infrastructure (Docker Compose)
@@ -233,6 +234,69 @@ MODEL_TIMEOUT_MS=5000
 - **Accuracy**: ≤1% false positive rate on benign calls
 - **Availability**: ≥99.5% proxy uptime
 
+## Monitoring and Autoscaling
+
+Safety-Proxy exposes Prometheus metrics on `/metrics` for comprehensive observability and SLO-based autoscaling.
+
+### Metrics Endpoint
+
+```bash
+# Access metrics (when proxy is running)
+curl http://localhost:8000/metrics
+```
+
+**Key Metrics:**
+- `safety_proxy_requests_total` - Request count by status, decision, agent, tool
+- `safety_proxy_request_duration_seconds` - Request latency histogram (p50, p95, p99)
+- `safety_proxy_requests_in_flight` - Current concurrent requests
+- `safety_proxy_decisions_total` - Decision outcomes (allow/deny)
+- `safety_proxy_policy_duration_seconds` - Policy evaluation latency
+- `safety_proxy_model_duration_seconds` - Model inference latency
+- `safety_proxy_5xx_errors_total` - Error rate tracking
+
+### Horizontal Pod Autoscaler (HPA)
+
+When deployed to Kubernetes, Safety-Proxy supports automatic scaling based on:
+
+**Basic Scaling (Default):**
+- CPU utilization (70% target)
+- Memory utilization (80% target)
+
+**Advanced Scaling (with Prometheus Adapter):**
+- p95 latency ≤ 150ms
+- Requests per second per pod
+- 5xx error rate < 0.5%
+
+```bash
+# Deploy with HPA enabled
+helm install safety-proxy ./infra/helm \
+  -f ./infra/helm/values.yaml \
+  --namespace safety-proxy
+
+# Watch autoscaling in action
+kubectl get hpa -n safety-proxy -w
+```
+
+**Configuration:**
+```yaml
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  customMetrics:
+    enabled: true  # Requires Prometheus Adapter
+    latencyP95TargetSeconds: "0.15"  # 150ms SLO
+    requestsPerSecondTarget: "100"   # 100 RPS per pod
+    errorRatePercentageTarget: "0.005"  # 0.5% error rate
+```
+
+**Behavior:**
+- Scales up immediately when thresholds are exceeded
+- Scales down gradually (5-minute stabilization) to avoid flapping
+- Maintains ≥2 pods during disruptions (PodDisruptionBudget)
+
+See `docs/METRICS_AND_AUTOSCALING.md` for complete setup guide.
+
 ## Infrastructure
 
 All services run locally via Docker Compose:
@@ -248,9 +312,11 @@ Access Grafana: http://localhost:3000 (no auth required in dev)
 ## Documentation
 
 - `docs/PROJECT_CONTEXT.md` - Project overview and decisions
+- `docs/METRICS_AND_AUTOSCALING.md` - Prometheus metrics and HPA autoscaling guide
 - `docs/API.md` - Proxy API endpoints (Partner A)
 - `docs/DEMO.md` - Demo script (Partner A)
 - `docs/RUNBOOK.md` - Operations guide (Partner A)
+- `PROMETHEUS_METRICS_SUMMARY.md` - Implementation summary
 
 ## License
 

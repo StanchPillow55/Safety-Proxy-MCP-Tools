@@ -76,3 +76,92 @@ Agent ⇄ MCP shim → Proxy API (FastAPI) → Policy Engine (OPA/DSL) → Safet
 - Slack webhook to free workspace
 - GitHub Actions for CI (public repo)
 - Models: Llama-Guard, ShieldGemma CPU checkpoints local
+
+## Policy Deployment
+
+### Secure Policy Release Workflow
+
+Policy deployments require **signed git tags** and pass comprehensive testing:
+
+#### Requirements
+1. **Signed Git Tag**: All policy releases must use GPG-signed tags
+   - Format: `policy-vX.Y.Z` (e.g., `policy-v1.0.0`)
+   - Unsigned tags → deployment blocked
+
+2. **Automated Testing**: GitHub Actions workflow runs:
+   - Policy syntax validation (Rego + DSL)
+   - Unit tests (`tests/policy/`)
+   - Integration tests via `/admin/policy/test` endpoint
+   - OWASP LLM Top-10 coverage verification
+
+3. **Bundle Signing**: Ed25519 signature generated for policy bundle
+   - SHA256 hash computed for all policy files
+   - Signature includes: hash, timestamp, signer identity
+   - Signature artifact attached to release
+
+#### Creating a Policy Release
+
+```bash
+# 1. Make policy changes
+vim policies/dsl/owasp_llm_top10.py
+vim policies/rego/owasp_llm_top10.rego
+
+# 2. Run tests locally
+pytest tests/policy/ -v
+
+# 3. Commit changes
+git add policies/
+git commit -m "feat: add LLM09 overreliance detection"
+
+# 4. Create signed tag (GPG signature required)
+git tag -s policy-v1.1.0 -m "Release policy v1.1.0 with LLM09 rules"
+
+# 5. Push tag (triggers deployment workflow)
+git push origin policy-v1.1.0
+```
+
+#### Deployment Workflow Steps
+
+1. **Tag Verification**: Check GPG signature on tag
+2. **Syntax Validation**: Verify Rego and DSL syntax
+3. **Unit Tests**: Run `tests/policy/` suite
+4. **Integration Tests**: Start proxy and test `/admin/policy/test`
+5. **Bundle Hash**: Compute SHA256 of all policy files
+6. **Bundle Signing**: Sign with Ed25519 (optional, requires `POLICY_SIGNING_KEY`)
+7. **GitHub Release**: Create release with artifacts
+8. **Artifacts**: Bundle hash, signature, test results
+
+#### Blocking Conditions
+
+Deployment is **blocked** if:
+- ❌ Tag is not GPG-signed
+- ❌ Tag doesn't follow `policy-vX.Y.Z` format
+- ❌ Policy syntax validation fails
+- ❌ Unit tests fail
+- ❌ Integration tests fail (policy not blocking attacks)
+- ❌ `/admin/policy/test` endpoint fails
+
+#### Security Features
+
+- **Immutable Tags**: Once tagged, policy version cannot be changed
+- **Audit Trail**: All deployments logged with signer identity
+- **Integrity Checks**: Bundle hash prevents tampering
+- **Automated Testing**: Prevents broken policies from deployment
+- **OWASP Coverage**: Validates all 10 LLM security categories
+
+#### Verification
+
+Verify a deployed policy bundle:
+
+```bash
+# 1. Verify tag signature
+git tag -v policy-v1.1.0
+
+# 2. Verify bundle hash
+find policies -type f \( -name "*.rego" -o -name "*.py" \) | sort | xargs cat | sha256sum
+
+# 3. Check release artifacts
+curl -L https://github.com/USER/REPO/releases/download/policy-v1.1.0/bundle.sha256
+```
+
+See `.github/workflows/policy-release.yml` for complete workflow details.

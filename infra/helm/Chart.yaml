@@ -1,0 +1,16 @@
+apiVersion: v2
+name: safety-proxy
+description: A Helm chart for Safety-Proxy - MCP security proxy with policy enforcement
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - security
+  - proxy
+  - mcp
+  - policy-enforcement
+maintainers:
+  - name: Safety-Proxy Team
+home: https://github.com/safety-proxy/safety-proxy
+sources:
+  - https://github.com/safety-proxy/safety-proxy

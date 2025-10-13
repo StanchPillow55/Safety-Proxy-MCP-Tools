@@ -18,6 +18,9 @@ ALLOWLIST_TOOLS = (
     set(os.getenv("ALLOWLIST_TOOLS", "").split(",")) if os.getenv("ALLOWLIST_TOOLS") else set()
 )
 
+# Enable early exit optimization (skip models if policies already deny)
+ENABLE_EARLY_EXIT = os.getenv("ENABLE_EARLY_EXIT", "true").lower() == "true"
+
 
 class DecisionSource(str, Enum):
     """Source of a deny decision."""
@@ -85,7 +88,10 @@ class DecisionCombiner:
     """
 
     def __init__(
-        self, risk_threshold: float = RISK_THRESHOLD, allowlist_tools: Optional[set] = None
+        self, 
+        risk_threshold: float = RISK_THRESHOLD, 
+        allowlist_tools: Optional[set] = None,
+        enable_early_exit: bool = ENABLE_EARLY_EXIT
     ):
         """
         Initialize decision combiner.
@@ -93,12 +99,15 @@ class DecisionCombiner:
         Args:
             risk_threshold: Risk threshold for model-based deny (0-1)
             allowlist_tools: Set of tool names that fail-open on error
+            enable_early_exit: Skip expensive model calls if policies already deny
         """
         self.risk_threshold = risk_threshold
         self.allowlist_tools = allowlist_tools or ALLOWLIST_TOOLS
+        self.enable_early_exit = enable_early_exit
 
         logger.info(
-            f"DecisionCombiner initialized: risk_threshold={risk_threshold}, allowlist={self.allowlist_tools}"
+            f"DecisionCombiner initialized: risk_threshold={risk_threshold}, "
+            f"allowlist={self.allowlist_tools}, early_exit={enable_early_exit}"
         )
 
     def combine(
@@ -165,6 +174,24 @@ class DecisionCombiner:
                 rules_hit.extend(dsl_rules)
 
                 logger.info(f"DSL denied request: rules={dsl_rules}")
+        
+        # Early exit optimization: If OPA or DSL already denied with high confidence,
+        # skip expensive model calls (can save 50-100ms per request)
+        if self.enable_early_exit and (opa_deny or dsl_deny):
+            logger.info("Early exit: Policy already denied, skipping model evaluation")
+            
+            # Return immediately without model scoring
+            return CombinerResult(
+                allow=False,
+                rationale=rationale,
+                rules_hit=rules_hit,
+                risk=0.0,  # No model risk computed
+                sources=sources,
+                opa_result=opa_result,
+                dsl_result=dsl_result,
+                model_result=None,
+                error="; ".join(error_messages) if error_messages else None,
+            )
 
         # 3. Evaluate Model
         model_deny = False

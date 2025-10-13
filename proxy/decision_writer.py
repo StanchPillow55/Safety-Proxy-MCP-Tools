@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from proxy.db import SessionLocal
+from proxy.logging import redact_pii
 from proxy.models import Decision
 
 logger = logging.getLogger(__name__)
@@ -99,13 +100,14 @@ class DecisionWriter:
 
         try:
             with get_db_session() as db:
+                # Redact PII from all string fields before DB write
                 decision = Decision(
                     ts=datetime.utcnow(),
-                    agent_id=agent_id,
-                    tool=tool,
-                    op=op,
+                    agent_id=redact_pii(agent_id) if isinstance(agent_id, str) else agent_id,
+                    tool=redact_pii(tool) if isinstance(tool, str) else tool,
+                    op=redact_pii(op) if isinstance(op, str) else op,
                     allow=allow,
-                    rules_hit=rules_hit,
+                    rules_hit=[redact_pii(r) if isinstance(r, str) else r for r in rules_hit] if rules_hit else [],
                     scores=scores,
                     latency_ms=latency_ms,
                     trace_id=trace_id,

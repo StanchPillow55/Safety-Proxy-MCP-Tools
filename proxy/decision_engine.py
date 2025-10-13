@@ -25,6 +25,14 @@ from proxy.models import Decision as DecisionModel
 from proxy.opa_client import opa_allow
 from proxy.policy_manager import get_policy_manager
 from proxy.slack import SlackNotifier
+from proxy.otel import (
+    enrich_span_with_decision,
+    enrich_span_with_policy_evaluation,
+    enrich_span_with_model_score,
+    enrich_span_with_agent_context,
+    add_span_event,
+    set_span_error,
+)
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
@@ -93,46 +101,92 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
     span = None
     if OTEL_AVAILABLE and tracer:
         span = tracer.start_span("decision_engine.evaluate")
-        span.set_attribute("agent_id", agent_id)
-        span.set_attribute("tool", tool)
+        # Enrich span with agent context for incident reconstruction
+        enrich_span_with_agent_context(
+            span,
+            agent_id=agent_id,
+            tool=tool,
+            operation=ctx.get("op", "unknown"),
+            request_id=payload.request_id if hasattr(payload, "request_id") else None,
+        )
         span.set_attribute("trace_id", trace_id)
+        add_span_event(span, "decision_evaluation_started")
 
     try:
         # 1. Evaluate OPA
         opa_result = None
         opa_error = None
+        opa_start = datetime.utcnow()
         try:
+            add_span_event(span, "opa_evaluation_started")
             opa_result = opa_allow({"context": ctx, "input": data})
+            opa_latency_ms = (datetime.utcnow() - opa_start).total_seconds() * 1000
             logger.info(f"OPA result: {opa_result}")
             if span:
-                span.set_attribute("opa.result", opa_result)
+                enrich_span_with_policy_evaluation(
+                    span,
+                    policy_type="opa",
+                    result=opa_result,
+                    latency_ms=opa_latency_ms,
+                )
+                add_span_event(span, "opa_evaluation_completed", {"result": opa_result})
         except Exception as e:
             opa_error = str(e)
+            opa_latency_ms = (datetime.utcnow() - opa_start).total_seconds() * 1000
             logger.error(f"OPA evaluation failed: {e}")
             if span:
-                span.set_attribute("opa.error", opa_error)
+                enrich_span_with_policy_evaluation(
+                    span,
+                    policy_type="opa",
+                    result=False,
+                    latency_ms=opa_latency_ms,
+                    error=opa_error,
+                )
+                set_span_error(span, e, "opa")
 
         # 2. Evaluate DSL
         dsl_result = None
         dsl_error = None
+        dsl_start = datetime.utcnow()
         try:
+            add_span_event(span, "dsl_evaluation_started")
             dsl_result = dsl_evaluate(ctx, data)
+            dsl_latency_ms = (datetime.utcnow() - dsl_start).total_seconds() * 1000
             logger.info(
                 f"DSL result: deny={dsl_result.get('deny')}, rules_hit={dsl_result.get('rules_hit')}"
             )
             if span:
-                span.set_attribute("dsl.deny", dsl_result.get("deny", False))
-                span.set_attribute("dsl.rules_hit", str(dsl_result.get("rules_hit", [])))
+                enrich_span_with_policy_evaluation(
+                    span,
+                    policy_type="dsl",
+                    result=not dsl_result.get("deny", False),
+                    latency_ms=dsl_latency_ms,
+                    rules_hit=dsl_result.get("rules_hit", []),
+                )
+                add_span_event(span, "dsl_evaluation_completed", {
+                    "deny": dsl_result.get("deny", False),
+                    "rules_hit_count": len(dsl_result.get("rules_hit", [])),
+                })
         except Exception as e:
             dsl_error = str(e)
+            dsl_latency_ms = (datetime.utcnow() - dsl_start).total_seconds() * 1000
             logger.error(f"DSL evaluation failed: {e}")
             if span:
-                span.set_attribute("dsl.error", dsl_error)
+                enrich_span_with_policy_evaluation(
+                    span,
+                    policy_type="dsl",
+                    result=False,
+                    latency_ms=dsl_latency_ms,
+                    error=dsl_error,
+                )
+                set_span_error(span, e, "dsl")
 
         # 3. Call SafetyRouter for model scoring
         model_result = None
         model_error = None
+        model_start = datetime.utcnow()
         try:
+            add_span_event(span, "model_scoring_started")
             router = get_safety_router()
 
             text = None
@@ -144,18 +198,39 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
 
             model_payload = {"text": text, "args": data if isinstance(data, dict) else None}
             model_result = router.score(model_payload)
+            model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
 
             logger.info(
                 f"Model result: risk={model_result.get('risk')}, rationale={model_result.get('rationale')}"
             )
             if span:
+                # Add individual model scores
+                for model_name in ["llama_guard", "shieldgemma"]:
+                    if model_name in model_result.get("details", {}):
+                        model_details = model_result["details"][model_name]
+                        enrich_span_with_model_score(
+                            span,
+                            model_name=model_name,
+                            risk_score=model_details.get("risk_score", 0.0),
+                            category=model_details.get("category"),
+                            latency_ms=model_details.get("latency_ms"),
+                            error=model_details.get("error"),
+                        )
+                # Add aggregated model result
                 span.set_attribute("model.risk", model_result.get("risk", 0.0))
                 span.set_attribute("model.rationale", model_result.get("rationale", "unknown"))
+                span.set_attribute("model.latency_ms", model_latency_ms)
+                add_span_event(span, "model_scoring_completed", {
+                    "risk": model_result.get("risk", 0.0),
+                })
         except Exception as e:
             model_error = str(e)
+            model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
             logger.error(f"Model scoring failed: {e}")
             if span:
                 span.set_attribute("model.error", model_error)
+                span.set_attribute("model.latency_ms", model_latency_ms)
+                set_span_error(span, e, "model")
 
         # 4. Combine results
         combiner = get_combiner()
@@ -176,10 +251,23 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             f"Final decision: allow={decision.allow}, rationale={decision.rationale}, risk={decision.risk:.2f}, trace_id={trace_id}"
         )
 
+        # Enrich span with complete decision context for incident reconstruction
         if span:
-            span.set_attribute("decision.allow", decision.allow)
-            span.set_attribute("decision.risk", decision.risk)
-            span.set_attribute("decision.sources", str([s.value for s in decision.sources]))
+            enrich_span_with_decision(
+                span,
+                allow=decision.allow,
+                rationale=decision.rationale,
+                risk=decision.risk,
+                rules_hit=decision.rules_hit,
+                policy_bundle_sha256=policy_sha,
+                sources=[s.value for s in decision.sources],
+            )
+            add_span_event(span, "decision_completed", {
+                "allow": decision.allow,
+                "risk": decision.risk,
+                "rationale_count": len(decision.rationale),
+                "rules_hit_count": len(decision.rules_hit),
+            })
             span.set_status(Status(StatusCode.OK))
 
         # 5. Persist to database

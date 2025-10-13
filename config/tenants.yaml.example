@@ -1,0 +1,198 @@
+# Multi-Tenant Configuration Example
+#
+# This file defines per-tenant policies, API keys, rate limits, and data partitioning.
+# Each tenant has isolated:
+# - Policy bundles and signing keys
+# - API key authentication
+# - Rate limits and quotas
+# - Tool allowlists
+# - Data partitioning (tenant_id in decisions table)
+# - Metrics labels
+#
+# To enable multi-tenant mode, set:
+#   MULTI_TENANT_ENABLED=true
+#   TENANTS_CONFIG_PATH=config/tenants.yaml
+#
+# In single-tenant mode (default), a "default" tenant is created automatically.
+
+tenants:
+  # Example: ACME Corporation tenant
+  - tenant_id: acme-corp
+    name: ACME Corporation
+    enabled: true
+    contact_email: admin@acme.com
+
+    # Authentication: API keys for this tenant
+    # Generate secure keys with: openssl rand -hex 32
+    api_keys:
+      - acme_prod_key_abc123xyz789
+      - acme_dev_key_def456uvw012
+
+    # Policy configuration (per-tenant overrides)
+    policy_bundle_path: policies/tenants/acme/bundle.rego
+    policy_signing_key_path: keys/tenants/acme/signing_key.pem
+
+    # Rate limits (per-tenant overrides)
+    # These override global RATE_LIMIT_RPM and RATE_LIMIT_BURST
+    rate_limit_rpm: 100        # Requests per minute
+    rate_limit_burst: 20       # Burst allowance
+
+    # Tool allowlist (optional)
+    # If specified, only these tools are allowed for this tenant
+    # If omitted, all tools are allowed
+    allowed_tools:
+      - read_file
+      - list_files
+      - write_file
+      - search_files
+
+    # Quotas (optional)
+    max_requests_per_day: 10000
+    max_storage_mb: 1000
+
+  # Example: Contoso Limited tenant
+  - tenant_id: contoso-ltd
+    name: Contoso Limited
+    enabled: true
+    contact_email: security@contoso.com
+
+    api_keys:
+      - contoso_api_key_ghi789mno345
+
+    # No policy overrides - uses global policies
+    policy_bundle_path: null
+    policy_signing_key_path: null
+
+    # Lower rate limits for this tenant
+    rate_limit_rpm: 50
+    rate_limit_burst: 10
+
+    # Restricted tool allowlist
+    allowed_tools:
+      - read_file
+      - list_files
+
+    max_requests_per_day: 5000
+    max_storage_mb: 500
+
+  # Example: Partner tenant with custom policies
+  - tenant_id: partner-xyz
+    name: Partner XYZ
+    enabled: true
+    contact_email: api@partner-xyz.com
+
+    api_keys:
+      - partner_xyz_prod_key_pqr123stu456
+
+    # Custom policy bundle for this tenant
+    policy_bundle_path: policies/tenants/partner-xyz/bundle.rego
+    policy_signing_key_path: keys/tenants/partner-xyz/signing_key.pem
+
+    # High rate limits for premium tenant
+    rate_limit_rpm: 500
+    rate_limit_burst: 100
+
+    # No tool allowlist - all tools allowed
+    allowed_tools: null
+
+    max_requests_per_day: 100000
+    max_storage_mb: 5000
+
+  # Example: Disabled tenant (e.g., suspended or churned)
+  - tenant_id: old-tenant
+    name: Old Tenant (Disabled)
+    enabled: false
+    contact_email: null
+
+    api_keys:
+      - old_tenant_key_vwx789
+
+    # Disabled tenants cannot make requests
+    # Their API keys will be rejected with 403 Forbidden
+
+---
+
+# Multi-Tenant Configuration Guide
+#
+# ## API Key Management
+#
+# Generate secure API keys:
+#   $ openssl rand -hex 32
+#   $ python -c "import secrets; print(secrets.token_urlsafe(32))"
+#
+# API keys are hashed (SHA256) for secure storage/lookup.
+# Never commit actual API keys to version control.
+#
+# ## Rate Limiting
+#
+# Per-tenant rate limits use Redis token bucket algorithm:
+#   - rate_limit_rpm: Tokens added per minute
+#   - rate_limit_burst: Maximum tokens in bucket
+#
+# Redis keys are tenant-scoped:
+#   rate_limit:tenant:{tenant_id}:agent:{agent_id}
+#
+# ## Tool Allowlists
+#
+# Per-tenant tool restrictions:
+#   - allowed_tools: [list] - Only these tools allowed
+#   - allowed_tools: null - All tools allowed
+#
+# ## Data Partitioning
+#
+# All decisions are partitioned by tenant_id:
+#   SELECT * FROM decisions WHERE tenant_id = 'acme-corp';
+#
+# Indexes:
+#   - idx_tenant_ts: (tenant_id, ts)
+#   - idx_tenant_agent: (tenant_id, agent_id)
+#
+# ## Metrics
+#
+# All OTEL metrics include tenant_id label:
+#   decisions_total{tenant_id="acme-corp",decision="allow"}
+#   rate_limit_exceeded_total{tenant_id="contoso-ltd"}
+#
+# ## Policy Bundles
+#
+# Per-tenant policy bundles override global policies:
+#   - policy_bundle_path: Path to tenant-specific Rego/DSL
+#   - policy_signing_key_path: Path to signing key for verification
+#
+# If null, global policies are used.
+#
+# ## Quotas
+#
+# Daily quotas tracked in Redis:
+#   quota:tenant:{tenant_id}:date:{YYYY-MM-DD}
+#
+# Quotas reset at midnight UTC.
+#
+# ## Testing
+#
+# Run tenant isolation tests:
+#   $ pytest tests/test_tenancy.py -v
+#
+# Test cross-tenant access blocking:
+#   $ pytest tests/test_tenancy.py::TestTenantIsolation -v
+#
+# ## Migration
+#
+# To add tenant_id column to decisions table:
+#   $ alembic revision --autogenerate -m "Add tenant_id for multi-tenancy"
+#   $ alembic upgrade head
+#
+# ## Monitoring
+#
+# Monitor per-tenant metrics in Grafana:
+#   - Requests per tenant
+#   - Rate limit hits per tenant
+#   - Policy violations per tenant
+#   - Storage usage per tenant
+#
+# ## Security
+#
+# - API keys are hashed (SHA256) before storage
+# - Disabled tenants cannot authenticate
+# - Cross-tenant data access is blocked
+# - Tenant context propagated via ContextVar (request-scoped)

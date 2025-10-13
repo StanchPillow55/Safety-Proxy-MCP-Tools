@@ -6,12 +6,19 @@ on:
       - 'v*.*.*'
   workflow_dispatch:
 
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
 jobs:
-  build:
-    name: Build and Release
+  build-and-release:
+    name: Build, Scan, Sign, and Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
+      id-token: write  # Required for Cosign keyless signing
+      security-events: write  # Required for uploading SARIF
 
     steps:
     - name: Checkout code
@@ -20,9 +27,10 @@ jobs:
         fetch-depth: 0
 
     - name: Set up Python
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v5
       with:
         python-version: '3.11'
+        cache: 'pip'
 
     - name: Install dependencies
       run: |
@@ -32,13 +40,217 @@ jobs:
       run: |
         pytest tests/test_dsl.py tests/test_decision_engine.py -v || true
 
-    - name: Build Docker image
-      run: |
-        docker build -t safety-proxy:ci .
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
 
-    - name: Test Docker image
+    - name: Log in to GitHub Container Registry
+      uses: docker/login-action@v3
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Extract metadata for Docker
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        tags: |
+          type=ref,event=tag
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+          type=semver,pattern={{major}}
+          type=sha,prefix={{branch}}-
+          type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', 'main') }}
+
+    - name: Build and push Docker image
+      id: build
+      uses: docker/build-push-action@v5
+      with:
+        context: .
+        platforms: linux/amd64,linux/arm64
+        push: true
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        provenance: true
+        sbom: true
+
+    - name: Install Syft
+      uses: anchore/sbom-action/download-syft@v0.15.8
+
+    - name: Generate SBOM with Syft (SPDX)
       run: |
-        docker run --rm safety-proxy:ci python -c "import proxy.main; print('✅ Import OK')"
+        mkdir -p artifacts/sbom
+        syft ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }} \
+          -o spdx-json=artifacts/sbom/sbom-spdx.json \
+          -o spdx=artifacts/sbom/sbom-spdx.spdx
+        
+        echo "📋 SBOM (SPDX) generated: artifacts/sbom/sbom-spdx.json"
+
+    - name: Generate SBOM with Syft (CycloneDX)
+      run: |
+        syft ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }} \
+          -o cyclonedx-json=artifacts/sbom/sbom-cyclonedx.json \
+          -o cyclonedx-xml=artifacts/sbom/sbom-cyclonedx.xml
+        
+        echo "📋 SBOM (CycloneDX) generated: artifacts/sbom/sbom-cyclonedx.json"
+
+    - name: Install Trivy
+      run: |
+        wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | sudo apt-key add -
+        echo "deb https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | sudo tee -a /etc/apt/sources.list.d/trivy.list
+        sudo apt-get update
+        sudo apt-get install trivy
+
+    - name: Run Trivy vulnerability scan
+      id: trivy
+      run: |
+        mkdir -p artifacts/security
+        
+        # Scan with JSON output
+        trivy image \
+          --format json \
+          --output artifacts/security/trivy-report.json \
+          ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+        
+        # Scan with table output for summary
+        trivy image \
+          --format table \
+          --output artifacts/security/trivy-report.txt \
+          ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+        
+        # Scan with SARIF output for GitHub Security
+        trivy image \
+          --format sarif \
+          --output artifacts/security/trivy-report.sarif \
+          ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+        
+        echo "🔍 Trivy scan complete"
+
+    - name: Check for HIGH/CRITICAL vulnerabilities
+      run: |
+        # Count HIGH and CRITICAL vulnerabilities
+        HIGH_COUNT=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' artifacts/security/trivy-report.json)
+        CRITICAL_COUNT=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' artifacts/security/trivy-report.json)
+        
+        echo "🔍 Vulnerability Summary:"
+        echo "  - CRITICAL: $CRITICAL_COUNT"
+        echo "  - HIGH: $HIGH_COUNT"
+        
+        if [ "$CRITICAL_COUNT" -gt 0 ] || [ "$HIGH_COUNT" -gt 0 ]; then
+          echo ""
+          echo "❌ RELEASE BLOCKED: Found $CRITICAL_COUNT CRITICAL and $HIGH_COUNT HIGH vulnerabilities"
+          echo ""
+          echo "Vulnerability details:"
+          cat artifacts/security/trivy-report.txt
+          echo ""
+          echo "Please fix these vulnerabilities before releasing."
+          exit 1
+        else
+          echo "✅ No HIGH or CRITICAL vulnerabilities found"
+        fi
+
+    - name: Upload Trivy SARIF to GitHub Security
+      uses: github/codeql-action/upload-sarif@v3
+      if: always()
+      with:
+        sarif_file: artifacts/security/trivy-report.sarif
+        category: trivy-container-scan
+
+    - name: Install Cosign
+      uses: sigstore/cosign-installer@v3.4.0
+
+    - name: Sign container image with Cosign
+      id: sign
+      env:
+        DIGEST: ${{ steps.build.outputs.digest }}
+      run: |
+        # Sign the image using keyless signing (OIDC)
+        cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${DIGEST}
+        
+        echo "✍️  Image signed with Cosign"
+        
+        # Verify the signature
+        cosign verify \
+          --certificate-identity-regexp=".*" \
+          --certificate-oidc-issuer-regexp=".*" \
+          ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${DIGEST}
+        
+        echo "✅ Signature verified"
+
+    - name: Record image digest and signature
+      run: |
+        mkdir -p artifacts/attestation
+        
+        cat > artifacts/attestation/image-digest.txt << EOF
+Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+Digest: ${{ steps.build.outputs.digest }}
+Tags: ${{ steps.meta.outputs.tags }}
+Built: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+Commit: ${{ github.sha }}
+Ref: ${{ github.ref }}
+EOF
+        
+        echo "📝 Image digest recorded"
+        cat artifacts/attestation/image-digest.txt
+
+    - name: Generate attestation
+      run: |
+        cat > artifacts/attestation/release-attestation.json << EOF
+{
+  "version": "1.0",
+  "release": {
+    "tag": "${{ github.ref_name }}",
+    "commit": "${{ github.sha }}",
+    "timestamp": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  },
+  "image": {
+    "registry": "${{ env.REGISTRY }}",
+    "repository": "${{ env.IMAGE_NAME }}",
+    "digest": "${{ steps.build.outputs.digest }}",
+    "tags": $(echo '${{ steps.meta.outputs.tags }}' | jq -R 'split("\n") | map(select(length > 0))')
+  },
+  "security": {
+    "sbom": {
+      "spdx": "sbom-spdx.json",
+      "cyclonedx": "sbom-cyclonedx.json"
+    },
+    "scan": {
+      "tool": "trivy",
+      "report": "trivy-report.json",
+      "sarif": "trivy-report.sarif"
+    },
+    "signature": {
+      "tool": "cosign",
+      "method": "keyless",
+      "verified": true
+    }
+  },
+  "compliance": {
+    "vulnerabilities": {
+      "critical": 0,
+      "high": 0,
+      "status": "passed"
+    }
+  }
+}
+EOF
+        
+        echo "📋 Release attestation generated"
+        cat artifacts/attestation/release-attestation.json | jq .
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: release-artifacts-${{ github.ref_name }}
+        path: |
+          artifacts/sbom/
+          artifacts/security/
+          artifacts/attestation/
+        retention-days: 365
 
     - name: Create GitHub Release
       if: startsWith(github.ref, 'refs/tags/')
@@ -46,16 +258,52 @@ jobs:
       with:
         tag_name: ${{ github.ref_name }}
         body: |
-          # Safety-Proxy ${{ github.ref_name }} - Hackathon Build
+          # Safety-Proxy ${{ github.ref_name }}
           
-          ## ✅ Build Complete
+          ## 🔒 Security Verified Release
           
-          Docker image built and tested successfully!
+          This release has been:
+          - ✅ Scanned for vulnerabilities (Trivy)
+          - ✅ Signed with Cosign (keyless)
+          - ✅ SBOM generated (Syft)
+          - ✅ Zero HIGH/CRITICAL CVEs
+          
+          ## 🐳 Container Image
+          
+          ```bash
+          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+          ```
+          
+          **Digest:** `${{ steps.build.outputs.digest }}`
+          
+          ## 🔐 Verify Signature
+          
+          ```bash
+          cosign verify \
+            --certificate-identity-regexp=".*" \
+            --certificate-oidc-issuer-regexp=".*" \
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
+          ```
+          
+          ## 📋 Software Bill of Materials (SBOM)
+          
+          SBOMs are attached to this release:
+          - `sbom-spdx.json` - SPDX format
+          - `sbom-cyclonedx.json` - CycloneDX format
+          
+          ## 🔍 Security Scan Results
+          
+          Trivy scan report attached:
+          - `trivy-report.json` - Full JSON report
+          - `trivy-report.txt` - Human-readable summary
+          - `trivy-report.sarif` - SARIF format for GitHub Security
+          
+          View security alerts in the [Security tab](https://github.com/${{ github.repository }}/security/code-scanning).
           
           ## 📖 Documentation
           
+          - [Security Policy](https://github.com/${{ github.repository }}/blob/main/docs/SECURITY.md)
           - [API Documentation](https://github.com/${{ github.repository }}/blob/main/docs/API.md)
-          - [Demo Guide](https://github.com/${{ github.repository }}/blob/main/docs/DEMO.md)
           - [Operational Runbook](https://github.com/${{ github.repository }}/blob/main/docs/RUNBOOK.md)
           
           ## 🚀 Quick Start
@@ -67,6 +315,16 @@ jobs:
           make docker-up
           python proxy_server.py
           ```
+        files: |
+          artifacts/sbom/sbom-spdx.json
+          artifacts/sbom/sbom-spdx.spdx
+          artifacts/sbom/sbom-cyclonedx.json
+          artifacts/sbom/sbom-cyclonedx.xml
+          artifacts/security/trivy-report.json
+          artifacts/security/trivy-report.txt
+          artifacts/security/trivy-report.sarif
+          artifacts/attestation/image-digest.txt
+          artifacts/attestation/release-attestation.json
         draft: false
         prerelease: false
         generate_release_notes: true

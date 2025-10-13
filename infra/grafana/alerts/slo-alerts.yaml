@@ -1,0 +1,402 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: Safety-Proxy SLO Alerts
+    folder: Alerts
+    interval: 1m
+    rules:
+      # Alert when p95 latency exceeds 150ms threshold
+      - uid: latency_slo_breach
+        title: Latency SLO Breach
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms) as p95_latency
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 150
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: NoData
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          description: "P95 latency is {{ $values.B.Value | printf \"%.2f\" }}ms, exceeding the SLO threshold of 150ms"
+          summary: "Latency SLO breach detected"
+          runbook_url: "https://github.com/your-org/safety-proxy/wiki/Runbooks#latency-slo-breach"
+        labels:
+          severity: warning
+          slo: latency
+          team: safety-proxy
+
+      # Alert when exploit block rate drops below 90%
+      - uid: block_rate_slo_breach
+        title: Exploit Block Rate SLO Breach
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  COALESCE(
+                    (COUNT(*) FILTER (WHERE decision = 'deny' AND is_attack = true)::float / 
+                     NULLIF(COUNT(*) FILTER (WHERE is_attack = true), 0) * 100),
+                    100
+                  ) as block_rate
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 90
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: NoData
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          description: "Exploit block rate is {{ $values.B.Value | printf \"%.2f\" }}%, below the SLO threshold of 90%"
+          summary: "Exploit block rate SLO breach detected - attacks are not being blocked effectively"
+          runbook_url: "https://github.com/your-org/safety-proxy/wiki/Runbooks#block-rate-slo-breach"
+        labels:
+          severity: critical
+          slo: block_rate
+          team: safety-proxy
+
+      # Alert when false positive rate exceeds 1%
+      - uid: false_positive_slo_breach
+        title: False Positive Rate SLO Breach
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  COALESCE(
+                    (COUNT(*) FILTER (WHERE decision = 'deny' AND is_attack = false)::float / 
+                     NULLIF(COUNT(*) FILTER (WHERE is_attack = false), 0) * 100),
+                    0
+                  ) as fp_rate
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: NoData
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          description: "False positive rate is {{ $values.B.Value | printf \"%.2f\" }}%, exceeding the SLO threshold of 1%"
+          summary: "False positive rate SLO breach detected - benign requests are being blocked"
+          runbook_url: "https://github.com/your-org/safety-proxy/wiki/Runbooks#false-positive-slo-breach"
+        labels:
+          severity: warning
+          slo: false_positive
+          team: safety-proxy
+
+      # Alert when availability drops below 99.5%
+      - uid: availability_slo_breach
+        title: Availability SLO Breach
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  COALESCE(
+                    (COUNT(*) FILTER (WHERE decision IS NOT NULL)::float / 
+                     NULLIF(COUNT(*), 0) * 100),
+                    0
+                  ) as availability
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 99.5
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          description: "Availability is {{ $values.B.Value | printf \"%.2f\" }}%, below the SLO threshold of 99.5%"
+          summary: "Availability SLO breach detected - proxy is experiencing failures"
+          runbook_url: "https://github.com/your-org/safety-proxy/wiki/Runbooks#availability-slo-breach"
+        labels:
+          severity: critical
+          slo: availability
+          team: safety-proxy
+
+      # Alert on high model timeout rate
+      - uid: model_timeout_alert
+        title: High Model Timeout Rate
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  COALESCE(
+                    (COUNT(*) FILTER (WHERE llama_guard_score IS NULL OR shieldgemma_score IS NULL)::float / 
+                     NULLIF(COUNT(*), 0) * 100),
+                    0
+                  ) as timeout_rate
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 50
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: NoData
+        execErrState: Alerting
+        for: 2m
+        annotations:
+          description: "Model timeout rate is {{ $values.B.Value | printf \"%.2f\" }}%, exceeding 50% threshold"
+          summary: "High rate of model timeouts detected - models may be overloaded or unhealthy"
+          runbook_url: "https://github.com/your-org/safety-proxy/wiki/Runbooks#model-timeout-alert"
+        labels:
+          severity: warning
+          component: models
+          team: safety-proxy
+
+      # Alert on suspicious spike in denials
+      - uid: denial_spike_alert
+        title: Suspicious Spike in Denials
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  COUNT(*) as deny_count
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+                  AND decision = 'deny'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 100
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: NoData
+        execErrState: OK
+        for: 1m
+        annotations:
+          description: "{{ $values.B.Value }} requests denied in the last 5 minutes - possible attack in progress"
+          summary: "Suspicious spike in denied requests detected"
+          runbook_url: "https://github.com/your-org/safety-proxy/wiki/Runbooks#denial-spike-alert"
+        labels:
+          severity: info
+          component: security
+          team: safety-proxy

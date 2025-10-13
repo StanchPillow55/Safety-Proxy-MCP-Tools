@@ -1,9 +1,12 @@
 import os
+from typing import Any, Dict
 
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+from proxy.logging import redact_any
 
 # Try to import OTLP exporters (HTTP first, then gRPC). Not all environments have both packages.
 try:
@@ -65,3 +68,51 @@ def init_otel(service_name: str = "safety-proxy"):
 
     trace.set_tracer_provider(provider)
     tracer = trace.get_tracer(__name__)
+
+
+def set_span_attributes(span: trace.Span, attributes: Dict[str, Any], redact: bool = True) -> None:
+    """Set span attributes with optional PII redaction.
+    
+    Args:
+        span: OTEL span to set attributes on
+        attributes: Dictionary of attributes to set
+        redact: Whether to redact PII from attribute values (default: True)
+    """
+    if redact:
+        attributes = redact_any(attributes)
+    
+    for key, value in attributes.items():
+        # OTEL attributes must be primitive types
+        if isinstance(value, (str, int, float, bool)):
+            span.set_attribute(key, value)
+        elif isinstance(value, (list, tuple)):
+            # Convert lists to comma-separated strings
+            span.set_attribute(key, ",".join(str(v) for v in value))
+        else:
+            # Convert other types to string
+            span.set_attribute(key, str(value))
+
+
+def get_current_span() -> trace.Span:
+    """Get the current active span.
+    
+    Returns:
+        Current span or a non-recording span if no active span
+    """
+    return trace.get_current_span()
+
+
+def get_trace_context() -> Dict[str, str]:
+    """Get current trace context (trace_id and span_id).
+    
+    Returns:
+        Dictionary with trace_id and span_id (hex strings)
+    """
+    span = get_current_span()
+    if span.is_recording():
+        ctx = span.get_span_context()
+        return {
+            "trace_id": format(ctx.trace_id, "032x"),
+            "span_id": format(ctx.span_id, "016x"),
+        }
+    return {"trace_id": "", "span_id": ""}

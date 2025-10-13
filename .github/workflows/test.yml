@@ -76,6 +76,20 @@ jobs:
         coverage combine --append || true
         coverage xml -o coverage-combined.xml
         coverage report --fail-under=70
+        
+    - name: Enforce coverage threshold
+      if: always()
+      run: |
+        COVERAGE=$(coverage report | tail -1 | awk '{print $NF}' | sed 's/%//')
+        echo "Total coverage: $COVERAGE%"
+        
+        if [ $(echo "$COVERAGE < 70" | bc) -eq 1 ]; then
+          echo "❌ Coverage $COVERAGE% is below 70% threshold"
+          echo "PR will be blocked until coverage improves"
+          exit 1
+        else
+          echo "✅ Coverage $COVERAGE% meets 70% threshold"
+        fi
     
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v4

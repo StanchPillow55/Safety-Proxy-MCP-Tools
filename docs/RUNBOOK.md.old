@@ -1,0 +1,399 @@
+# Safety-Proxy Runbook
+
+Operational guide for secret management and egress filtering.
+
+## Secret Management (Vault)
+
+### Overview
+- Secrets loaded from HashiCorp Vault, not environment variables
+- Prevents hardcoded secrets and exposure in logs
+- Supports mock mode for development
+
+### Configuration
+```bash
+# Production
+VAULT_ADDR=https://vault.example.com:8200
+VAULT_TOKEN=<token>
+USE_MOCK_VAULT=false
+
+# Development
+VAULT_ADDR=http://localhost:8200
+VAULT_TOKEN=dev-root-token
+```
+
+### Secret Paths
+- `database/password` - Database password
+- `slack/webhook_url` - Slack webhook
+- `signing/private_key` - Ed25519 signing key
+- `signing/public_key` - Ed25519 verification key
+
+### Usage
+```python
+from proxy.secrets import get_secret, SecretPaths
+password = get_secret(SecretPaths.DB_PASSWORD)
+```
+
+## Egress Filtering
+
+### Overview
+- Restricts outbound connections to approved destinations
+- Blocks all other egress with audit logging
+- Automatically allows: OTLP, Postgres, Redis, Slack, Vault
+
+### Configuration
+```bash
+EGRESS_FILTER_ENABLED=true
+EGRESS_ALLOWED_HOSTS=api.example.com
+EGRESS_ALLOWED_PATTERNS=.*\.internal
+```
+
+### Blocked Egress Logging
+```json
+{
+  "event": "egress_blocked",
+  "host": "blocked-site.com",
+  "port": 443,
+  "reason": "blocked_host:blocked-site.com:443",
+  "trace_id": "abc-123"
+}
+```
+
+## Operations
+
+### Start Infrastructure
+```bash
+cd infra/
+docker-compose up -d
+```
+
+### Store Secrets in Vault
+```bash
+export VAULT_ADDR=http://localhost:8200
+export VAULT_TOKEN=dev-root-token
+
+vault kv put secret/database password="secure-password"
+vault kv put secret/slack webhook_url="https://hooks.slack.com/..."
+```
+
+### Secret Scanning
+```bash
+# Verify no hardcoded secrets
+gitleaks detect --source . --verbose
+# Expected: 0 secrets found
+```
+
+## Troubleshooting
+
+### Vault Connection Failed
+1. Check Vault is running: `curl http://localhost:8200/v1/sys/health`
+2. Verify `VAULT_ADDR` and `VAULT_TOKEN`
+3. Falls back to MockVaultClient automatically
+
+### Egress Blocked Unexpectedly
+1. Add to allowlist: `export EGRESS_ALLOWED_HOSTS="api.example.com"`
+2. Or use pattern: `export EGRESS_ALLOWED_PATTERNS=".*\.example\.com"`
+3. Restart application
+
+## Kubernetes Multi-Replica Deployment
+
+### Overview
+- 3+ replicas for high availability (≥99.5% uptime)
+- Horizontal Pod Autoscaler (HPA) scales 3-10 replicas based on CPU/memory
+- Pod Disruption Budget (PDB) ensures minimum 2 pods during disruptions
+- Rolling updates with zero downtime (maxUnavailable: 0)
+- Pod anti-affinity spreads replicas across nodes
+
+### Deploy with Helm
+
+```bash
+# Install the chart
+helm install safety-proxy ./infra/helm \
+  --namespace safety-proxy \
+  --create-namespace
+
+# Or upgrade existing deployment
+helm upgrade safety-proxy ./infra/helm \
+  --namespace safety-proxy \
+  --wait --timeout 5m
+
+# Deploy with custom values
+helm install safety-proxy ./infra/helm \
+  --namespace safety-proxy \
+  --create-namespace \
+  --set replicaCount=5 \
+  --set resources.limits.cpu=3000m \
+  --set autoscaling.maxReplicas=15
+```
+
+### Check Deployment Status
+
+```bash
+# Check all resources
+kubectl get all -n safety-proxy
+
+# Check deployment status
+kubectl get deployment safety-proxy -n safety-proxy
+
+# Check pod status and distribution
+kubectl get pods -n safety-proxy -o wide
+
+# Check HPA status
+kubectl get hpa -n safety-proxy
+
+# Check PDB status
+kubectl get pdb -n safety-proxy
+
+# View pod events
+kubectl describe pods -n safety-proxy
+```
+
+### Manual Scaling Operations
+
+```bash
+# Scale up temporarily (HPA will override eventually)
+kubectl scale deployment safety-proxy -n safety-proxy --replicas=5
+
+# Adjust HPA limits
+kubectl patch hpa safety-proxy -n safety-proxy --patch '
+  spec:
+    minReplicas: 5
+    maxReplicas: 20
+'
+
+# Disable autoscaling (set via Helm values)
+helm upgrade safety-proxy ./infra/helm \
+  --namespace safety-proxy \
+  --set autoscaling.enabled=false \
+  --set replicaCount=5
+```
+
+### Pod Disruption Testing
+
+#### Test 1: Single Pod Deletion (validates PDB)
+```bash
+# Start load test in background
+kubectl run load-test --image=busybox -n safety-proxy -- /bin/sh -c \
+  "while true; do wget -q -O- http://safety-proxy:8000/health; sleep 0.005; done"
+
+# Monitor success rate
+kubectl logs -f load-test -n safety-proxy | awk '{count++; if(/200/) success++} 
+  END {printf "Success rate: %.2f%%\n", (success/count)*100}'
+
+# Delete one pod
+POD=$(kubectl get pods -n safety-proxy -l app.kubernetes.io/name=safety-proxy -o jsonpath='{.items[0].metadata.name}')
+kubectl delete pod $POD -n safety-proxy
+
+# Watch pod recreation
+kubectl get pods -n safety-proxy -w
+```
+
+#### Test 2: Rolling Update (validates zero-downtime deployment)
+```bash
+# Apply config change to trigger rolling update
+kubectl annotate deployment safety-proxy -n safety-proxy \
+  test-rollout="$(date +%s)" --overwrite
+
+# Watch rolling update
+kubectl rollout status deployment/safety-proxy -n safety-proxy
+
+# Check rollout history
+kubectl rollout history deployment/safety-proxy -n safety-proxy
+```
+
+#### Test 3: High Load with Pod Disruption (validates 99.5% availability)
+```bash
+# Start 200 rps load test using Apache Bench or similar
+kubectl run ab-load --image=jordi/ab -n safety-proxy -- \
+  ab -n 60000 -c 50 -g results.tsv http://safety-proxy:8000/health
+
+# While load is running, drain a node
+NODE=$(kubectl get pods -n safety-proxy -o wide | awk 'NR==2 {print $7}')
+kubectl drain $NODE --ignore-daemonsets --delete-emptydir-data
+
+# Monitor availability during drain
+kubectl get pods -n safety-proxy -w
+
+# Check PDB prevented disruption of too many pods
+kubectl get pdb safety-proxy -n safety-proxy
+
+# Uncordon node when done
+kubectl uncordon $NODE
+```
+
+#### Test 4: Chaos Engineering with Pod Deletion
+```bash
+# Install kube-monkey or use manual chaos
+# Delete random pods every 30s for 5 minutes
+for i in {1..10}; do
+  POD=$(kubectl get pods -n safety-proxy -l app.kubernetes.io/name=safety-proxy \
+    -o jsonpath='{.items[0].metadata.name}')
+  echo "Deleting pod: $POD at $(date)"
+  kubectl delete pod $POD -n safety-proxy
+  sleep 30
+done
+
+# Check service remained available
+kubectl logs -n safety-proxy -l app.kubernetes.io/name=safety-proxy --tail=100 | \
+  grep -i error | wc -l
+```
+
+### Availability Validation
+
+```bash
+# Expected results for 99.5% availability:
+# - During pod disruption: <0.5% request failures
+# - Recovery time: <10 seconds per pod
+# - No service downtime during rolling updates
+# - At 200 rps: p95 latency ≤ 150ms
+
+# Measure actual availability over 5 minutes
+echo "Testing availability at 200 rps for 5 minutes..."
+total_requests=60000  # 200 rps * 300 seconds
+success_count=$(kubectl run availability-test --rm -i --restart=Never \
+  --image=curlimages/curl -n safety-proxy -- sh -c "
+  success=0
+  for i in \$(seq 1 $total_requests); do
+    if curl -s -o /dev/null -w '%{http_code}' http://safety-proxy:8000/health | grep -q 200; then
+      success=\$((success + 1))
+    fi
+    sleep 0.005
+  done
+  echo \$success
+")
+
+availability=$(echo "scale=4; $success_count / $total_requests * 100" | bc)
+echo "Availability: ${availability}%"
+
+if (( $(echo "$availability >= 99.5" | bc -l) )); then
+  echo "✓ Availability meets SLO (≥99.5%)"
+else
+  echo "✗ Availability FAILED SLO: ${availability}% < 99.5%"
+fi
+```
+
+### Monitoring and Metrics
+
+```bash
+# Check HPA metrics
+kubectl get hpa safety-proxy -n safety-proxy --watch
+
+# View resource utilization
+kubectl top pods -n safety-proxy
+kubectl top nodes
+
+# Check pod readiness
+kubectl get pods -n safety-proxy -o json | jq -r \
+  '.items[] | "\(.metadata.name): \(.status.conditions[] | select(.type=="Ready") | .status)"'
+
+# View logs from all replicas
+kubectl logs -n safety-proxy -l app.kubernetes.io/name=safety-proxy --tail=50 -f
+
+# Check OTEL traces (if Tempo is configured)
+kubectl port-forward -n safety-proxy svc/tempo 3200:3200
+# Open http://localhost:3200 in browser
+```
+
+### Troubleshooting Multi-Replica Issues
+
+#### Pods Not Starting
+```bash
+# Check pod events
+kubectl describe pods -n safety-proxy
+
+# Common issues:
+# 1. Insufficient resources
+kubectl describe nodes | grep -A 5 "Allocated resources"
+
+# 2. Image pull failures
+kubectl get events -n safety-proxy --sort-by='.lastTimestamp' | grep -i pull
+
+# 3. Health check failures
+kubectl logs -n safety-proxy POD_NAME | grep -i health
+```
+
+#### HPA Not Scaling
+```bash
+# Check metrics server is running
+kubectl get deployment metrics-server -n kube-system
+
+# Check HPA status
+kubectl describe hpa safety-proxy -n safety-proxy
+
+# Check if metrics are available
+kubectl get --raw /apis/metrics.k8s.io/v1beta1/nodes
+kubectl get --raw /apis/metrics.k8s.io/v1beta1/namespaces/safety-proxy/pods
+
+# Check HPA controller logs
+kubectl logs -n kube-system deployment/metrics-server
+```
+
+#### PDB Blocking Disruptions
+```bash
+# Check PDB status
+kubectl get pdb safety-proxy -n safety-proxy -o yaml
+
+# If node drain is stuck, check PDB
+kubectl describe pdb safety-proxy -n safety-proxy
+
+# Temporarily delete PDB (use with caution)
+kubectl delete pdb safety-proxy -n safety-proxy
+
+# Recreate via Helm
+helm upgrade safety-proxy ./infra/helm -n safety-proxy
+```
+
+#### Uneven Load Distribution
+```bash
+# Check service endpoints
+kubectl get endpoints safety-proxy -n safety-proxy
+
+# Verify pod anti-affinity
+kubectl get pods -n safety-proxy -o wide
+
+# Check if pods are spread across nodes
+kubectl get pods -n safety-proxy -o json | jq -r \
+  '.items[] | "\(.metadata.name): \(.spec.nodeName)"' | sort -k2
+
+# Force pod redistribution by recreating deployment
+kubectl rollout restart deployment/safety-proxy -n safety-proxy
+```
+
+### Rollback Procedures
+
+```bash
+# View rollout history
+kubectl rollout history deployment/safety-proxy -n safety-proxy
+
+# Rollback to previous version
+kubectl rollout undo deployment/safety-proxy -n safety-proxy
+
+# Rollback to specific revision
+kubectl rollout undo deployment/safety-proxy -n safety-proxy --to-revision=2
+
+# Rollback via Helm
+helm rollback safety-proxy -n safety-proxy
+helm rollback safety-proxy 2 -n safety-proxy  # Rollback to revision 2
+```
+
+### Cleanup
+
+```bash
+# Uninstall Helm release
+helm uninstall safety-proxy -n safety-proxy
+
+# Delete namespace (removes all resources)
+kubectl delete namespace safety-proxy
+```
+
+## Security Incidents
+
+### Secret Exposure
+1. Rotate all secrets immediately
+2. Revoke exposed Vault tokens
+3. Update secrets in Vault
+4. Restart services
+
+### Unauthorized Egress
+1. Check logs: `grep "egress_blocked" /var/log/safety-proxy.log`
+2. Find trace_id and correlate with decision logs
+3. Review policy violations

@@ -14,6 +14,7 @@ from proxy.decision_engine import evaluate_request
 from proxy.telemetry import init_otel, tracer
 from proxy.middleware.auth import AuthMiddleware, get_current_user, require_role, User
 from proxy.middleware.limits import LimitsMiddleware
+from proxy.metrics import init_metrics, get_metrics, get_content_type, track_request
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,12 @@ async def startup():
         logger.warning(f"Failed to initialize OTEL: {e}")
 
     try:
+        init_metrics()
+        logger.info("Prometheus metrics initialized")
+    except Exception as e:
+        logger.warning(f"Failed to initialize metrics: {e}")
+
+    try:
         init_db()
         logger.info("Database initialized")
     except Exception as e:
@@ -110,33 +117,54 @@ async def shutdown():
 
 @app.get("/healthz", response_model=HealthResponse)
 async def healthz():
-    """Health check endpoint."""
-    from datetime import datetime
+    """Health check endpoint - basic liveness check.
+    
+    Returns 200 if process is alive and responding.
+    Does not check dependencies.
+    """
+    from proxy.health import check_health
+    
+    return check_health()
 
-    return {"ok": True, "status": "healthy", "timestamp": datetime.utcnow().isoformat() + "Z"}
 
-
-@app.get("/readyz", response_model=ReadyResponse)
+@app.get("/readyz")
 async def readyz():
-    """Readiness check endpoint."""
-    services = {}
+    """Readiness check endpoint - comprehensive dependency checks.
+    
+    Checks critical dependencies:
+    - Database (required)
+    - OPA policy engine (required)
+    - Safety models (degraded ok)
+    - Redis (optional)
+    - Vault (optional)
+    
+    Returns 200 if ready, 503 if not ready.
+    """
+    from proxy.health import check_readiness
+    from fastapi.responses import JSONResponse
+    
+    result = check_readiness()
+    status_code = 200 if result["ready"] else 503
+    
+    return JSONResponse(content=result, status_code=status_code)
 
-    # Check database
-    try:
-        from proxy.db import get_session
 
-        db = get_session()
-        db.execute("SELECT 1")
-        db.close()
-        services["database"] = True
-    except Exception as e:
-        logger.warning(f"Database not ready: {e}")
-        services["database"] = False
-
-    # Check if all services are ready
-    all_ready = all(services.values())
-
-    return {"ready": all_ready, "services": services}
+@app.get("/metrics")
+async def metrics():
+    """Prometheus metrics endpoint.
+    
+    Exposes metrics for scraping by Prometheus, including:
+    - Request counts and latencies
+    - Decision outcomes and risk scores
+    - Policy and model evaluation metrics
+    - System resource usage
+    
+    This endpoint is used by Prometheus for monitoring and by the HPA for autoscaling.
+    """
+    from fastapi.responses import Response
+    
+    metrics_data = get_metrics()
+    return Response(content=metrics_data, media_type=get_content_type())
 
 
 @app.get("/internal/db-info")
@@ -193,6 +221,22 @@ async def mcp_call(payload: MCPCallIn, request: Request):
 
         # Calculate total latency
         latency_ms = int((time.time() - t0) * 1000)
+        latency_seconds = (time.time() - t0)
+
+        # Track Prometheus metrics
+        try:
+            decision_str = "allow" if dec["allow"] else "deny"
+            track_request(
+                status="2xx",
+                decision=decision_str,
+                agent_id=payload.context.agent_id,
+                tool=payload.context.tool,
+                operation=payload.context.op,
+                latency_seconds=latency_seconds,
+                risk_score_value=dec["risk"],
+            )
+        except Exception as metrics_err:
+            logger.warning(f"Failed to track metrics: {metrics_err}")
 
         # Log decision
         logger.info(
@@ -219,6 +263,21 @@ async def mcp_call(payload: MCPCallIn, request: Request):
 
         # Return fail-safe deny
         latency_ms = int((time.time() - t0) * 1000)
+        latency_seconds = (time.time() - t0)
+
+        # Track error metrics
+        try:
+            track_request(
+                status="5xx",
+                decision="error",
+                agent_id=payload.context.agent_id if payload and payload.context else "unknown",
+                tool=payload.context.tool if payload and payload.context else "unknown",
+                operation=payload.context.op if payload and payload.context else "unknown",
+                latency_seconds=latency_seconds,
+                risk_score_value=1.0,
+            )
+        except Exception as metrics_err:
+            logger.warning(f"Failed to track error metrics: {metrics_err}")
 
         return JSONResponse(
             status_code=500,

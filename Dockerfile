@@ -1,8 +1,10 @@
 # Multi-stage Dockerfile for Safety-Proxy
 # Optimized for production with minimal attack surface
+# Security: Non-root user, pinned base images, multi-stage build
 
 # Stage 1: Builder
-FROM python:3.11-slim as builder
+# Pin to specific Python 3.11-slim digest for reproducibility
+FROM python@sha256:8d1ab1abc6b80e79a0aa2e049d03af06572e38957aed48a3ddfddf1f25e69ae8 as builder
 
 # Set build arguments
 ARG BUILD_DATE
@@ -30,7 +32,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # Stage 2: Runtime
-FROM python:3.11-slim
+# Pin to specific Python 3.11-slim digest for reproducibility
+FROM python@sha256:8d1ab1abc6b80e79a0aa2e049d03af06572e38957aed48a3ddfddf1f25e69ae8
 
 # Set metadata labels
 LABEL org.opencontainers.image.title="Safety-Proxy" \

@@ -1,0 +1,69 @@
+{{- if .Values.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "safety-proxy.fullname" . }}
+  labels:
+    {{- include "safety-proxy.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "safety-proxy.fullname" . }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    {{- if .Values.autoscaling.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+    {{- end }}
+    {{- if .Values.autoscaling.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetMemoryUtilizationPercentage }}
+    {{- end }}
+    {{- if .Values.autoscaling.customMetrics.enabled }}
+    {{- if .Values.autoscaling.customMetrics.latencyP95TargetSeconds }}
+    # Custom metric: p95 latency from Prometheus
+    # Requires Prometheus Adapter to be installed in the cluster
+    - type: Pods
+      pods:
+        metric:
+          name: safety_proxy_request_duration_seconds_p95
+        target:
+          type: AverageValue
+          averageValue: {{ .Values.autoscaling.customMetrics.latencyP95TargetSeconds }}
+    {{- end }}
+    {{- if .Values.autoscaling.customMetrics.requestsPerSecondTarget }}
+    # Custom metric: requests per second from Prometheus
+    - type: Pods
+      pods:
+        metric:
+          name: safety_proxy_requests_per_second
+        target:
+          type: AverageValue
+          averageValue: {{ .Values.autoscaling.customMetrics.requestsPerSecondTarget }}
+    {{- end }}
+    {{- if .Values.autoscaling.customMetrics.errorRatePercentageTarget }}
+    # Custom metric: 5xx error rate from Prometheus
+    - type: Pods
+      pods:
+        metric:
+          name: safety_proxy_5xx_error_rate
+        target:
+          type: AverageValue
+          averageValue: {{ .Values.autoscaling.customMetrics.errorRatePercentageTarget }}
+    {{- end }}
+    {{- end }}
+  {{- with .Values.autoscaling.behavior }}
+  behavior:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

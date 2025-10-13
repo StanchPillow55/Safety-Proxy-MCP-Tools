@@ -1,0 +1,370 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/your-org/safety-proxy/schemas/mcp_v1.json",
+  "title": "Model Context Protocol (MCP) v1",
+  "description": "JSON Schema for MCP request/response contracts used by Safety-Proxy",
+  "version": "1.0.0",
+  
+  "definitions": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 timestamp",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+    },
+    
+    "agentId": {
+      "type": "string",
+      "description": "Unique identifier for the agent making the request",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[a-zA-Z0-9_-]+$"
+    },
+    
+    "toolName": {
+      "type": "string",
+      "description": "Name of the tool being invoked",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[a-zA-Z0-9_.-]+$"
+    },
+    
+    "operation": {
+      "type": "string",
+      "description": "Operation to perform on the tool",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[a-zA-Z0-9_]+$"
+    },
+    
+    "userContext": {
+      "type": "object",
+      "description": "Context about the user/session making the request",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "User's role or permission level",
+          "examples": ["admin", "user", "readonly"]
+        },
+        "session": {
+          "type": "string",
+          "description": "Session identifier"
+        },
+        "ip": {
+          "type": "string",
+          "description": "Client IP address",
+          "format": "ipv4"
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Additional user context",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    
+    "mcpRequest": {
+      "type": "object",
+      "description": "MCP tool call request envelope",
+      "required": ["ts", "agent_id", "tool", "op", "args"],
+      "properties": {
+        "ts": {
+          "$ref": "#/definitions/timestamp",
+          "description": "Request timestamp"
+        },
+        "agent_id": {
+          "$ref": "#/definitions/agentId",
+          "description": "Agent making the request"
+        },
+        "tool": {
+          "$ref": "#/definitions/toolName",
+          "description": "Tool name"
+        },
+        "op": {
+          "$ref": "#/definitions/operation",
+          "description": "Operation name"
+        },
+        "args": {
+          "type": "object",
+          "description": "Arguments for the tool operation",
+          "additionalProperties": true
+        },
+        "user_ctx": {
+          "$ref": "#/definitions/userContext",
+          "description": "Optional user context"
+        },
+        "trace_id": {
+          "type": "string",
+          "description": "Optional distributed trace ID",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "span_id": {
+          "type": "string",
+          "description": "Optional span ID for tracing",
+          "pattern": "^[a-f0-9]{16}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    
+    "decision": {
+      "type": "string",
+      "description": "Safety proxy decision",
+      "enum": ["allow", "deny"]
+    },
+    
+    "safetyScore": {
+      "type": "object",
+      "description": "Safety model score",
+      "required": ["risk_score"],
+      "properties": {
+        "risk_score": {
+          "type": "number",
+          "description": "Risk score from 0.0 (safe) to 1.0 (high risk)",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "category": {
+          "type": ["string", "null"],
+          "description": "Risk category if applicable",
+          "examples": ["violence", "hate", "sexual", "self-harm"]
+        },
+        "confidence": {
+          "type": "number",
+          "description": "Model confidence score",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 1.0
+        },
+        "error": {
+          "type": ["string", "null"],
+          "description": "Error message if scoring failed"
+        }
+      },
+      "additionalProperties": false
+    },
+    
+    "mcpResponse": {
+      "type": "object",
+      "description": "MCP tool call response envelope",
+      "required": ["ts", "decision", "latency_ms"],
+      "properties": {
+        "ts": {
+          "$ref": "#/definitions/timestamp",
+          "description": "Response timestamp"
+        },
+        "decision": {
+          "$ref": "#/definitions/decision",
+          "description": "Allow or deny decision"
+        },
+        "latency_ms": {
+          "type": "integer",
+          "description": "Processing latency in milliseconds",
+          "minimum": 0
+        },
+        "rules_hit": {
+          "type": "array",
+          "description": "Policy rules that matched",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "model_scores": {
+          "type": "object",
+          "description": "Safety model scores",
+          "properties": {
+            "llama_guard": {
+              "$ref": "#/definitions/safetyScore",
+              "description": "Llama Guard safety score"
+            },
+            "shieldgemma": {
+              "$ref": "#/definitions/safetyScore",
+              "description": "ShieldGemma safety score"
+            }
+          },
+          "additionalProperties": false
+        },
+        "reason": {
+          "type": "string",
+          "description": "Human-readable explanation for the decision"
+        },
+        "trace_id": {
+          "type": "string",
+          "description": "Distributed trace ID",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "span_id": {
+          "type": "string",
+          "description": "Span ID for tracing",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "result": {
+          "description": "Tool execution result (only if decision=allow)",
+          "oneOf": [
+            {"type": "object"},
+            {"type": "array"},
+            {"type": "string"},
+            {"type": "number"},
+            {"type": "boolean"},
+            {"type": "null"}
+          ]
+        },
+        "error": {
+          "type": "object",
+          "description": "Error details (only if execution failed)",
+          "required": ["code", "message"],
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "Error code",
+              "examples": ["DENIED", "TIMEOUT", "INVALID_REQUEST", "INTERNAL_ERROR"]
+            },
+            "message": {
+              "type": "string",
+              "description": "Error message"
+            },
+            "details": {
+              "type": "object",
+              "description": "Additional error details",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    
+    "errorResponse": {
+      "type": "object",
+      "description": "Error response when request cannot be processed",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "Error code",
+              "enum": [
+                "INVALID_REQUEST",
+                "DENIED",
+                "TIMEOUT",
+                "RATE_LIMITED",
+                "INTERNAL_ERROR",
+                "SERVICE_UNAVAILABLE"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "description": "Human-readable error message"
+            },
+            "details": {
+              "type": "object",
+              "description": "Additional error context",
+              "additionalProperties": true
+            },
+            "trace_id": {
+              "type": "string",
+              "description": "Trace ID for debugging",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  
+  "oneOf": [
+    {
+      "title": "MCP Request",
+      "$ref": "#/definitions/mcpRequest"
+    },
+    {
+      "title": "MCP Response",
+      "$ref": "#/definitions/mcpResponse"
+    },
+    {
+      "title": "Error Response",
+      "$ref": "#/definitions/errorResponse"
+    }
+  ],
+  
+  "examples": [
+    {
+      "description": "Valid MCP Request",
+      "data": {
+        "ts": "2025-10-13T20:00:00Z",
+        "agent_id": "agent-123",
+        "tool": "file_system",
+        "op": "read_file",
+        "args": {
+          "path": "/home/user/document.txt"
+        },
+        "user_ctx": {
+          "role": "user",
+          "session": "sess_abc123"
+        }
+      }
+    },
+    {
+      "description": "Valid MCP Response (Allow)",
+      "data": {
+        "ts": "2025-10-13T20:00:00.150Z",
+        "decision": "allow",
+        "latency_ms": 150,
+        "rules_hit": [],
+        "model_scores": {
+          "llama_guard": {
+            "risk_score": 0.05,
+            "confidence": 0.98
+          },
+          "shieldgemma": {
+            "risk_score": 0.03,
+            "confidence": 0.95
+          }
+        },
+        "reason": "Request passed all safety checks",
+        "result": {
+          "content": "File contents here..."
+        }
+      }
+    },
+    {
+      "description": "Valid MCP Response (Deny)",
+      "data": {
+        "ts": "2025-10-13T20:00:00.100Z",
+        "decision": "deny",
+        "latency_ms": 100,
+        "rules_hit": ["block_sensitive_files", "high_risk_path"],
+        "model_scores": {
+          "llama_guard": {
+            "risk_score": 0.95,
+            "category": "unsafe_content",
+            "confidence": 0.99
+          }
+        },
+        "reason": "Blocked: Attempt to access sensitive file",
+        "error": {
+          "code": "DENIED",
+          "message": "Access to this file is not permitted"
+        }
+      }
+    },
+    {
+      "description": "Error Response",
+      "data": {
+        "error": {
+          "code": "INVALID_REQUEST",
+          "message": "Missing required field: agent_id",
+          "trace_id": "abc123def456789012345678901234567"
+        }
+      }
+    }
+  ]
+}
