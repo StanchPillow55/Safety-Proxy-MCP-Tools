@@ -1,0 +1,70 @@
+# Agent Tool Allowlists Configuration
+#
+# This file defines which tools each agent is allowed to use.
+# If an agent is not listed, or if no allowlist is configured,
+# all tools are allowed by default.
+#
+# Format:
+#   agents:
+#     - agent_id: <agent-identifier>
+#       allowed_tools:
+#         - <tool-name-1>
+#         - <tool-name-2>
+#
+# Special agent_id "default" applies to all agents without specific allowlists
+
+agents:
+  # Default allowlist - applies to agents without specific configuration
+  - agent_id: default
+    allowed_tools:
+      - read_file
+      - list_files
+      - search_files
+      - get_file_info
+      - create_directory
+      - write_file
+      - edit_file
+      - execute_command
+
+  # Development agent - restricted to read-only operations
+  - agent_id: dev-agent
+    allowed_tools:
+      - read_file
+      - list_files
+      - search_files
+      - get_file_info
+
+  # CI/CD agent - can read, write, and execute
+  - agent_id: ci-agent
+    allowed_tools:
+      - read_file
+      - list_files
+      - write_file
+      - create_directory
+      - execute_command
+      - git_commit
+      - git_push
+
+  # Admin agent - full access
+  - agent_id: admin-agent
+    allowed_tools:
+      - read_file
+      - list_files
+      - search_files
+      - get_file_info
+      - create_directory
+      - write_file
+      - edit_file
+      - delete_file
+      - execute_command
+      - system_command
+      - database_query
+      - git_commit
+      - git_push
+      - deploy
+
+  # Test agent - very limited for testing
+  - agent_id: test-agent
+    allowed_tools:
+      - read_file
+      - list_files

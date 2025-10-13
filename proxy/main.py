@@ -13,6 +13,7 @@ from proxy.db import init_db
 from proxy.decision_engine import evaluate_request
 from proxy.telemetry import init_otel, tracer
 from proxy.middleware.auth import AuthMiddleware, get_current_user, require_role, User
+from proxy.middleware.limits import LimitsMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,10 @@ app = FastAPI(
     description="MCP Safety Proxy with policy-as-code and AI safety models",
 )
 
-# Add authentication middleware
+# Add middlewares (order matters: first added = outermost layer)
+# Limits middleware runs first (body size, rate limiting, allowlists)
+app.add_middleware(LimitsMiddleware)
+# Authentication middleware runs after limits
 app.add_middleware(AuthMiddleware)
 
 

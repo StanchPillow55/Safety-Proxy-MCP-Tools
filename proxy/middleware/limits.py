@@ -1,0 +1,226 @@
+"""Middleware for request limits, rate limiting, and tool allowlists.
+
+Implements:
+- Body size limiting (413 Payload Too Large)
+- Redis token bucket rate limiting per agent (429 Too Many Requests)
+- Tool allowlist checking per agent (403 Forbidden)
+"""
+
+import json
+import logging
+import time
+from typing import Callable, Optional
+
+import redis
+from fastapi import Request, Response
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from proxy.config import get_limits_config
+
+logger = logging.getLogger(__name__)
+
+
+class LimitsMiddleware(BaseHTTPMiddleware):
+    """Middleware for enforcing request limits and rate limiting."""
+
+    def __init__(self, app, config=None):
+        super().__init__(app)
+        self.config = config or get_limits_config()
+
+        # Initialize Redis client for rate limiting
+        self.redis_client: Optional[redis.Redis] = None
+        if self.config.rate_limit_enabled:
+            self._init_redis()
+
+    def _init_redis(self):
+        """Initialize Redis client for rate limiting."""
+        try:
+            self.redis_client = redis.from_url(
+                self.config.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+            )
+            # Test connection
+            self.redis_client.ping()
+            logger.info(f"Redis connected for rate limiting: {self.config.redis_url}")
+        except Exception as e:
+            logger.error(f"Failed to connect to Redis: {e}. Rate limiting disabled.")
+            self.redis_client = None
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        """Process request through middleware pipeline.
+
+        Order of checks:
+        1. Body size limit (fast, no I/O)
+        2. Rate limiting (Redis I/O)
+        3. Tool allowlist (config lookup)
+        4. Forward to application
+        """
+        # Skip middleware for health/readiness checks
+        if request.url.path in ["/healthz", "/readyz", "/internal/db-info"]:
+            return await call_next(request)
+
+        # 1. Check body size limit
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                body_size = int(content_length)
+                if body_size > self.config.max_body_bytes:
+                    logger.warning(
+                        f"Request body too large: {body_size} bytes "
+                        f"(max: {self.config.max_body_bytes})"
+                    )
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "error": "Payload Too Large",
+                            "message": f"Request body exceeds maximum size of {self.config.max_body_bytes} bytes",
+                            "max_bytes": self.config.max_body_bytes,
+                            "actual_bytes": body_size,
+                        },
+                    )
+            except ValueError:
+                pass  # Invalid content-length header, let it through
+
+        # For MCP calls, extract agent_id and tool for rate limiting and allowlist checks
+        agent_id = None
+        tool = None
+
+        if request.url.path == "/mcp/call" and request.method == "POST":
+            # Parse request body to get agent_id and tool
+            try:
+                body = await request.body()
+                # Re-create request with body for downstream handlers
+                request._body = body
+
+                data = json.loads(body.decode("utf-8"))
+                context = data.get("context", {})
+                agent_id = context.get("agent_id")
+                tool = context.get("tool")
+            except Exception as e:
+                logger.warning(f"Failed to parse request body for limits: {e}")
+                # Let validation errors be handled by FastAPI
+
+        # 2. Check rate limit (if agent_id available)
+        if agent_id and self.config.rate_limit_enabled:
+            rate_limit_result = self._check_rate_limit(agent_id)
+            if not rate_limit_result["allowed"]:
+                logger.warning(f"Rate limit exceeded for agent: {agent_id}")
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "error": "Too Many Requests",
+                        "message": f"Rate limit exceeded for agent '{agent_id}'",
+                        "retry_after": rate_limit_result.get("retry_after", 60),
+                        "limit": self.config.rate_limit_rpm,
+                    },
+                    headers={"Retry-After": str(rate_limit_result.get("retry_after", 60))},
+                )
+
+        # 3. Check tool allowlist (if agent_id and tool available)
+        if agent_id and tool:
+            if not self.config.is_tool_allowed(agent_id, tool):
+                logger.warning(
+                    f"Tool '{tool}' not allowed for agent '{agent_id}'. "
+                    f"Returning 403 Forbidden."
+                )
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "error": "Forbidden",
+                        "message": f"Tool '{tool}' is not in the allowlist for agent '{agent_id}'",
+                        "agent_id": agent_id,
+                        "tool": tool,
+                    },
+                )
+
+        # All checks passed, forward to application
+        response = await call_next(request)
+        return response
+
+    def _check_rate_limit(self, agent_id: str) -> dict:
+        """Check rate limit using Redis token bucket algorithm.
+
+        Token bucket parameters:
+        - Capacity: rate_limit_burst tokens
+        - Refill rate: rate_limit_rpm / 60 tokens per second
+        - Cost per request: 1 token
+
+        Args:
+            agent_id: Agent identifier
+
+        Returns:
+            Dict with 'allowed' (bool) and optional 'retry_after' (int seconds)
+        """
+        if not self.redis_client:
+            # Redis not available, allow request
+            return {"allowed": True}
+
+        key = f"rate_limit:{agent_id}"
+        now = time.time()
+
+        try:
+            # Get current bucket state
+            pipe = self.redis_client.pipeline()
+            pipe.hmget(key, "tokens", "last_update")
+            pipe.expire(key, 300)  # Keep key for 5 minutes
+            result, _ = pipe.execute()
+
+            tokens_str, last_update_str = result
+
+            # Initialize bucket if first request
+            if tokens_str is None or last_update_str is None:
+                tokens = float(self.config.rate_limit_burst)
+                last_update = now
+            else:
+                tokens = float(tokens_str)
+                last_update = float(last_update_str)
+
+            # Refill tokens based on time elapsed
+            tokens_per_second = self.config.rate_limit_rpm / 60.0
+            elapsed = now - last_update
+            tokens = min(
+                self.config.rate_limit_burst, tokens + (elapsed * tokens_per_second)
+            )
+
+            # Check if request can be allowed
+            if tokens >= 1.0:
+                # Allow request and consume token
+                tokens -= 1.0
+                allowed = True
+
+                # Update bucket state
+                self.redis_client.hmset(
+                    key, {"tokens": str(tokens), "last_update": str(now)}
+                )
+                self.redis_client.expire(key, 300)
+
+                return {"allowed": True}
+            else:
+                # Rate limit exceeded
+                # Calculate retry_after: time needed to accumulate 1 token
+                tokens_needed = 1.0 - tokens
+                retry_after = int(tokens_needed / tokens_per_second) + 1
+
+                return {"allowed": False, "retry_after": retry_after}
+
+        except Exception as e:
+            logger.error(f"Rate limit check failed for {agent_id}: {e}")
+            # On error, allow request (fail-open)
+            return {"allowed": True}
+
+
+def create_limits_middleware(app):
+    """Create and configure LimitsMiddleware.
+
+    Args:
+        app: FastAPI application instance
+
+    Returns:
+        Configured middleware instance
+    """
+    config = get_limits_config()
+    middleware = LimitsMiddleware(app, config=config)
+    return middleware

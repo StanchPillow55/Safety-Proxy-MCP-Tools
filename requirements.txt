@@ -5,6 +5,8 @@ pydantic
 sqlalchemy
 alembic
 aiofiles
+redis
+pyyaml
 
 # Authentication
 PyJWT[crypto]==2.8.0
