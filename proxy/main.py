@@ -5,13 +5,14 @@ import logging
 import time
 from typing import Any, List, Optional
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, validator
 
 from proxy.db import init_db
 from proxy.decision_engine import evaluate_request
 from proxy.telemetry import init_otel, tracer
+from proxy.middleware.auth import AuthMiddleware, get_current_user, require_role, User
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,9 @@ app = FastAPI(
     version="1.0.0",
     description="MCP Safety Proxy with policy-as-code and AI safety models",
 )
+
+# Add authentication middleware
+app.add_middleware(AuthMiddleware)
 
 
 class MCPContext(BaseModel):
@@ -229,7 +233,8 @@ async def mcp_call(payload: MCPCallIn, request: Request):
 
 
 @app.post("/admin/policy/validate")
-async def policy_validate(request: Request):
+@require_role("admin")
+async def policy_validate(request: Request, user: User = Depends(get_current_user)):
     """
     Validate policy files before loading them.
 
@@ -377,7 +382,8 @@ async def policy_validate(request: Request):
 
 
 @app.post("/admin/policy/test")
-async def policy_test(request: Request):
+@require_role("admin")
+async def policy_test(request: Request, user: User = Depends(get_current_user)):
     """
     Test endpoint for offline policy evaluation.
 
