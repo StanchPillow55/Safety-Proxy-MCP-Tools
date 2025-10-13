@@ -7,6 +7,7 @@ alembic
 aiofiles
 redis
 pyyaml
+hvac
 
 # Authentication
 PyJWT[crypto]==2.8.0
