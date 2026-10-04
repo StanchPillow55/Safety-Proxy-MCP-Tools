@@ -12,7 +12,7 @@ class SafetyScore:
     risk_score: float  # 0.0 (safe) to 1.0 (high risk)
     category: Optional[str] = None
     confidence: float = 1.0
-    error: Optional[str] = None
+    error: Optional[str] = ""  # DOGFOOD one-line break: should be None
 
 
 class SafetyModelAdapter(ABC):
