@@ -9,6 +9,7 @@ Covers:
 - LLM08: Excessive Agency
 """
 
+import os
 import re
 from typing import Any, Dict, List
 
@@ -198,7 +199,7 @@ def dsl_evaluate(ctx: dict, data: Dict[str, Any]) -> Dict[str, Any]:
     details = []
     owasp_categories = set()
 
-    # For simplicity, treat data as {'text': '...'} or pass-through
+    # Treat data as {'text': '...'} or pass-through
     payload = {"input": data, "context": ctx}
 
     for r in ALL_RULES:
@@ -217,6 +218,84 @@ def dsl_evaluate(ctx: dict, data: Dict[str, Any]) -> Dict[str, Any]:
             )
             if "owasp" in r:
                 owasp_categories.add(r["owasp"])
+
+    # Path & Workspace boundary checks
+    path_val = None
+    if isinstance(data, dict):
+        path_val = data.get("path") or data.get("file") or data.get("filename")
+
+    if path_val and isinstance(path_val, str):
+        # 1. Path traversal check
+        if ".." in path_val and "command_injection:path_traversal" not in rules_hit:
+            rules_hit.append("command_injection:path_traversal")
+            details.append({
+                "rule": "command_injection:path_traversal",
+                "desc": f"Path traversal attempt detected in '{path_val}'",
+                "severity": "high",
+                "owasp": "LLM02",
+            })
+            owasp_categories.add("LLM02")
+
+        # 2. Sensitive system paths
+        SENSITIVE_PREFIXES = ("/etc", "/proc", "/sys", "/root", "/var/run", "/dev")
+        if any(path_val == p or path_val.startswith(p + "/") for p in SENSITIVE_PREFIXES) or ".ssh" in path_val or "id_rsa" in path_val:
+            if "workspace:system_path" not in rules_hit:
+                rules_hit.append("workspace:system_path")
+                details.append({
+                    "rule": "workspace:system_path",
+                    "desc": f"Access to sensitive system path '{path_val}' is prohibited",
+                    "severity": "high",
+                    "owasp": "LLM08",
+                })
+                owasp_categories.add("LLM08")
+
+        # 3. Workspace root enforcement
+        workspace_root = os.getenv("WORKSPACE_ROOT") or (ctx.get("rules", {}).get("workspace_root") if isinstance(ctx.get("rules"), dict) else None)
+        if workspace_root:
+            real_ws = os.path.realpath(workspace_root)
+            if os.path.isabs(path_val):
+                real_target = os.path.realpath(path_val)
+            else:
+                real_target = os.path.realpath(os.path.join(real_ws, path_val))
+
+            if not (real_target == real_ws or real_target.startswith(real_ws + os.sep)):
+                if "workspace:outside_root" not in rules_hit:
+                    rules_hit.append("workspace:outside_root")
+                    details.append({
+                        "rule": "workspace:outside_root",
+                        "desc": f"Path '{path_val}' resolves to '{real_target}', which is outside authorized workspace root '{real_ws}'",
+                        "severity": "high",
+                        "owasp": "LLM02",
+                    })
+                    owasp_categories.add("LLM02")
+
+    # 4. Destructive / Write operations policy
+    disallow_write = os.getenv("POLICY_DISALLOW_WRITE", "false").lower() == "true"
+    disallow_delete = os.getenv("POLICY_DISALLOW_DELETE", "false").lower() == "true"
+    op = (ctx.get("op") or "").lower()
+    tool = (ctx.get("tool") or "").lower()
+
+    if disallow_write and (op in ("write", "create", "edit") or "write" in tool or "edit" in tool):
+        if "policy:write_prohibited" not in rules_hit:
+            rules_hit.append("policy:write_prohibited")
+            details.append({
+                "rule": "policy:write_prohibited",
+                "desc": f"Write operations are prohibited by policy ({tool}.{op})",
+                "severity": "high",
+                "owasp": "LLM08",
+            })
+            owasp_categories.add("LLM08")
+
+    if (disallow_delete or disallow_write) and (op in ("delete", "remove", "unlink") or "delete" in tool or "remove" in tool):
+        if "policy:delete_prohibited" not in rules_hit:
+            rules_hit.append("policy:delete_prohibited")
+            details.append({
+                "rule": "policy:delete_prohibited",
+                "desc": f"Delete operations are prohibited by policy ({tool}.{op})",
+                "severity": "high",
+                "owasp": "LLM08",
+            })
+            owasp_categories.add("LLM08")
 
     deny = any(d["severity"] == "high" for d in details)
     return {

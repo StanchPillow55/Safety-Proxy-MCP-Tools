@@ -26,8 +26,8 @@ def main():
 
         from proxy.main import app
 
-        # Get configuration from environment
-        host = os.getenv("PROXY_HOST", "0.0.0.0")
+        # Get configuration from environment (default loopback-only for local security)
+        host = os.getenv("PROXY_HOST", "127.0.0.1")
         port = int(os.getenv("PROXY_PORT", "8000"))
         reload = os.getenv("PROXY_RELOAD", "false").lower() == "true"
         

@@ -26,12 +26,16 @@ class LimitsMiddleware(BaseHTTPMiddleware):
 
     def __init__(self, app, config=None):
         super().__init__(app)
-        self.config = config or get_limits_config()
+        self._explicit_config = config
 
         # Initialize Redis client for rate limiting
         self.redis_client: Optional[redis.Redis] = None
         if self.config.rate_limit_enabled:
             self._init_redis()
+
+    @property
+    def config(self):
+        return self._explicit_config or get_limits_config()
 
     def _init_redis(self):
         """Initialize Redis client for rate limiting."""

@@ -302,6 +302,7 @@ class TestVaultHealthCheck:
 
     def test_vault_check_mock(self, health_checker):
         """Test Vault check returns healthy when using mock client."""
+        health_checker.checks_enabled["vault"] = True
         with patch("proxy.secrets.get_vault_client") as mock_get_client:
             # Mock Vault client with mock_client
             mock_client = Mock()
@@ -316,6 +317,7 @@ class TestVaultHealthCheck:
 
     def test_vault_check_healthy(self, health_checker):
         """Test Vault check returns healthy when Vault is accessible."""
+        health_checker.checks_enabled["vault"] = True
         with patch("proxy.secrets.get_vault_client") as mock_get_client:
             # Mock real Vault client
             mock_hvac_client = Mock()

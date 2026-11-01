@@ -3,9 +3,9 @@
 
 import logging
 import time
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
-from fastapi import FastAPI, Request, Depends
+from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, validator
 
@@ -47,17 +47,31 @@ class MCPContext(BaseModel):
 
 
 class MCPCallIn(BaseModel):
-    """MCP call request payload."""
+    """MCP call request payload (nested envelope format)."""
 
     request_id: Optional[str] = Field(None, description="Optional request identifier")
     input: dict[str, Any] = Field(..., description="Tool input data")
     context: MCPContext = Field(..., description="Request context")
 
 
+class MCPRequestV1(BaseModel):
+    """Flat MCP v1 request format from schemas/mcp_v1.json."""
+
+    ts: Optional[str] = Field(None, description="Request timestamp")
+    agent_id: str = Field(..., description="Agent identifier")
+    tool: str = Field(..., description="Tool name")
+    op: str = Field(..., description="Operation name")
+    args: dict[str, Any] = Field(default_factory=dict, description="Tool arguments")
+    user_ctx: Optional[dict[str, Any]] = Field(None, description="User/agent context")
+    trace_id: Optional[str] = Field(None, description="Optional trace ID")
+    span_id: Optional[str] = Field(None, description="Optional span ID")
+
+
 class DecisionOut(BaseModel):
-    """Decision response."""
+    """Decision response conforming to both internal DecisionOut and schemas/mcp_v1.json."""
 
     allow: bool = Field(..., description="Whether to allow the request")
+    decision: str = Field("allow", description="Allow or deny string ('allow'|'deny')")
     rationale: List[str] = Field(..., description="Decision rationale")
     rules_hit: List[str] = Field(..., description="Rules that matched")
     risk: float = Field(..., description="Risk score (0-1)")
@@ -66,6 +80,9 @@ class DecisionOut(BaseModel):
     policy_bundle_sha256: str = Field(..., description="SHA256 of policy bundle")
     latency_ms: int = Field(..., description="Total processing latency")
     sources: Optional[List[str]] = Field(None, description="Decision sources (OPA/DSL/MODEL)")
+    error: bool = Field(False, description="Whether an error occurred")
+    error_category: Optional[str] = Field(None, description="Error category if applicable")
+    error_message: Optional[str] = Field(None, description="Error message if applicable")
 
 
 class HealthResponse(BaseModel):
@@ -180,33 +197,93 @@ def internal_db_info():
 
 
 @app.post("/mcp/call", response_model=DecisionOut)
-async def mcp_call(payload: MCPCallIn, request: Request):
+async def mcp_call(
+    payload: Union[MCPCallIn, MCPRequestV1],
+    request: Request,
+    user: Optional[User] = Depends(get_current_user),
+):
     """
     MCP call endpoint - evaluates safety and returns decision.
 
     Pipeline:
-    1. Validate MCP envelope (Pydantic)
-    2. Evaluate OPA policies
-    3. Evaluate DSL rules
-    4. Call safety_router (model scoring)
-    5. Combine with fail-safe logic
-    6. Persist decision
-    7. Return decision with trace info
+    1. Validate MCP envelope (canonical or v1 format)
+    2. Bind trusted principal identity and prevent spoofing
+    3. Strip agent-controlled metadata that attempts to grant authority
+    4. Redact sensitive values for audit logging
+    5. Evaluate OPA policies
+    6. Evaluate DSL rules
+    7. Call safety_router (model scoring)
+    8. Combine with fail-safe logic
+    9. Persist decision
+    10. Return canonical decision
     """
     t0 = time.time()
+
+    # Convert flat MCPRequestV1 format to canonical MCPCallIn
+    if isinstance(payload, MCPRequestV1):
+        call_in = MCPCallIn(
+            request_id=payload.trace_id,
+            input=payload.args,
+            context=MCPContext(
+                agent_id=payload.agent_id,
+                tool=payload.tool,
+                op=payload.op,
+                rules=payload.user_ctx or {},
+            ),
+        )
+    else:
+        call_in = payload
+
+    # 1. Bind trusted principal identity and prevent identity spoofing
+    from proxy.middleware.auth import auth_config
+    if auth_config.enabled:
+        if not user:
+            logger.warning("Unauthenticated request to /mcp/call rejected")
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not user.is_admin() and call_in.context.agent_id != user.sub:
+            logger.warning(
+                f"Identity spoofing attempt detected: principal '{user.sub}' claimed agent '{call_in.context.agent_id}'"
+            )
+            raise HTTPException(
+                status_code=403,
+                detail=f"Forbidden: Principal '{user.sub}' is not authorized to act as '{call_in.context.agent_id}'",
+            )
+    elif user and not user.is_admin() and call_in.context.agent_id not in ("default_agent", "default-agent", user.sub):
+        logger.warning(
+            f"Identity mismatch with token: principal '{user.sub}' claimed agent '{call_in.context.agent_id}'"
+        )
+        raise HTTPException(
+            status_code=403,
+            detail=f"Forbidden: Principal '{user.sub}' is not authorized to act as '{call_in.context.agent_id}'",
+        )
+
+    # 2. Prevent agent-controlled metadata from granting authority
+    FORBIDDEN_METADATA = {"bypass", "skip_checks", "admin", "privileged", "role", "allow_all", "override"}
+    if call_in.context.rules:
+        call_in.context.rules = {
+            k: v for k, v in call_in.context.rules.items()
+            if k.lower() not in FORBIDDEN_METADATA
+        }
+
+    # 3. Redact sensitive values before logging
+    from proxy.logging import redact_data
+    logger.info(
+        f"Evaluating MCP call: agent={call_in.context.agent_id}, tool={call_in.context.tool}, op={call_in.context.op}"
+    )
+    logger.debug(f"Redacted input: {redact_data(call_in.input)}")
 
     try:
         # Start OTEL span
         if tracer:
             with tracer.start_as_current_span("mcp.call") as span:
-                span.set_attribute("agent.id", payload.context.agent_id)
-                span.set_attribute("tool", payload.context.tool)
-                span.set_attribute("op", payload.context.op)
-                if payload.request_id:
-                    span.set_attribute("request.id", payload.request_id)
+                span.set_attribute("agent.id", call_in.context.agent_id)
+                span.set_attribute("tool", call_in.context.tool)
+                span.set_attribute("op", call_in.context.op)
+                if call_in.request_id:
+                    span.set_attribute("request.id", call_in.request_id)
 
                 # Evaluate request
-                dec = evaluate_request(payload, span_context=span)
+                dec = evaluate_request(call_in, span_context=span)
 
                 # Set span attributes
                 span.set_attribute("decision.allow", dec.get("allow", False))
@@ -217,7 +294,7 @@ async def mcp_call(payload: MCPCallIn, request: Request):
                     span.set_attribute(f"rule.{i}", r)
         else:
             # No tracer available
-            dec = evaluate_request(payload)
+            dec = evaluate_request(call_in)
 
         # Calculate total latency
         latency_ms = int((time.time() - t0) * 1000)
@@ -229,9 +306,9 @@ async def mcp_call(payload: MCPCallIn, request: Request):
             track_request(
                 status="2xx",
                 decision=decision_str,
-                agent_id=payload.context.agent_id,
-                tool=payload.context.tool,
-                operation=payload.context.op,
+                agent_id=call_in.context.agent_id,
+                tool=call_in.context.tool,
+                operation=call_in.context.op,
                 latency_seconds=latency_seconds,
                 risk_score_value=dec["risk"],
             )
@@ -246,8 +323,19 @@ async def mcp_call(payload: MCPCallIn, request: Request):
             f"trace_id={dec.get('trace_id')}"
         )
 
+        error_category = None
+        if dec.get("error"):
+            if "OPA" in str(dec.get("error_message", "")):
+                error_category = "POLICY_SERVICE_UNAVAILABLE"
+            elif "model" in str(dec.get("error_message", "")).lower():
+                error_category = "MODEL_ERROR"
+            else:
+                error_category = "POLICY_ERROR"
+
+        decision_str = "allow" if dec["allow"] else "deny"
         return {
             "allow": dec["allow"],
+            "decision": decision_str,
             "rationale": dec["rationale"],
             "rules_hit": dec["rules_hit"],
             "risk": dec["risk"],
@@ -256,8 +344,13 @@ async def mcp_call(payload: MCPCallIn, request: Request):
             "policy_bundle_sha256": dec["policy_bundle_sha256"],
             "latency_ms": latency_ms,
             "sources": dec.get("sources", []),
+            "error": dec.get("error", False),
+            "error_category": error_category,
+            "error_message": dec.get("error_message"),
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"MCP call error: {e}", exc_info=True)
 
@@ -270,9 +363,9 @@ async def mcp_call(payload: MCPCallIn, request: Request):
             track_request(
                 status="5xx",
                 decision="error",
-                agent_id=payload.context.agent_id if payload and payload.context else "unknown",
-                tool=payload.context.tool if payload and payload.context else "unknown",
-                operation=payload.context.op if payload and payload.context else "unknown",
+                agent_id=call_in.context.agent_id if call_in and call_in.context else "unknown",
+                tool=call_in.context.tool if call_in and call_in.context else "unknown",
+                operation=call_in.context.op if call_in and call_in.context else "unknown",
                 latency_seconds=latency_seconds,
                 risk_score_value=1.0,
             )
@@ -283,6 +376,7 @@ async def mcp_call(payload: MCPCallIn, request: Request):
             status_code=500,
             content={
                 "allow": False,
+                "decision": "deny",
                 "rationale": [f"ERROR:server_error({str(e)[:100]})"],
                 "rules_hit": [],
                 "risk": 1.0,
@@ -291,6 +385,9 @@ async def mcp_call(payload: MCPCallIn, request: Request):
                 "policy_bundle_sha256": "error",
                 "latency_ms": latency_ms,
                 "sources": ["ERROR_DENY"],
+                "error": True,
+                "error_category": "INTERNAL_SERVER_ERROR",
+                "error_message": str(e),
             },
         )
 

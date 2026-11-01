@@ -23,12 +23,19 @@ logger = logging.getLogger(__name__)
 class DecisionWriter:
     """Async decision writer with connection pooling and batching."""
 
-    def __init__(self, max_workers: int = 4):
+    def __init__(self, max_workers: Optional[int] = None):
         """Initialize decision writer with thread pool.
 
         Args:
-            max_workers: Number of worker threads for async DB writes
+            max_workers: Number of worker threads for async DB writes.
+                         Defaults to 1 for SQLite (single-writer database file)
+                         and 4 for PostgreSQL.
         """
+        if max_workers is None:
+            from proxy.db import get_database_url
+
+            db_url = get_database_url()
+            max_workers = 1 if "sqlite" in db_url.lower() else 4
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
         self._write_times = []  # Track write latencies for p95 measurement
 

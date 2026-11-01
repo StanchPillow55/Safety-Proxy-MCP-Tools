@@ -9,6 +9,7 @@ Tests cover:
 """
 
 import json
+import os
 import time
 from datetime import datetime
 from unittest.mock import MagicMock, Mock, patch
@@ -121,7 +122,8 @@ class TestDecisionWriter:
 
     def test_p95_latency_under_10ms(self):
         """Test that p95 write latency is under 10ms target."""
-        writer = DecisionWriter(max_workers=4)
+        max_workers = 1 if "sqlite" in os.getenv("DATABASE_URL", "sqlite") else 4
+        writer = DecisionWriter(max_workers=max_workers)
 
         # Write 100 decisions to get good p95 measurement
         start = time.time()
@@ -151,7 +153,7 @@ class TestDecisionWriter:
         # Check p95 latency
         p95 = writer.get_p95_latency()
 
-        print(f"\\np95 latency: {p95:.2f}ms")
+        print(f"\np95 latency: {p95:.2f}ms")
         print(f"Total time for 100 writes: {total_time:.2f}s")
         print(f"Stats: {writer.get_stats()}")
 

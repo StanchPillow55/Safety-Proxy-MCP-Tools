@@ -231,6 +231,10 @@ def redact_any(data: Any, include_secrets: bool = True) -> Any:
         return data
 
 
+# Alias for compatibility
+redact_data = redact_any
+
+
 def contains_pii(text: str) -> bool:
     """Check if text contains any PII patterns.
     

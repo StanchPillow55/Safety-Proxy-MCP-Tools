@@ -175,9 +175,10 @@ class DecisionCombiner:
 
                 logger.info(f"DSL denied request: rules={dsl_rules}")
         
-        # Early exit optimization: If OPA or DSL already denied with high confidence,
-        # skip expensive model calls (can save 50-100ms per request)
-        if self.enable_early_exit and (opa_deny or dsl_deny):
+        # Early exit optimization: If OPA or DSL already denied with high confidence
+        # and model evaluation was skipped (model_result is None), return immediately.
+        # If model_result is already provided, include its evaluation in the result.
+        if self.enable_early_exit and model_result is None and (opa_deny or dsl_deny):
             logger.info("Early exit: Policy already denied, skipping model evaluation")
             
             # Return immediately without model scoring
