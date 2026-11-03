@@ -1,0 +1,28 @@
+version: 1
+agent:
+  provider: gemini
+verify:
+  commands:
+    # Infra-free pytest subset only. The repo's full `make test` needs
+    # Docker/Redis/Postgres/OTEL; this narrow selector needs none of it.
+    # Run through the repo's local .venv (symlinked into the worktree).
+    # addopts is cleared so the repo's --cov-report/--strict-markers do not
+    # pull in coverage/marker infra.
+    - .venv/bin/python -m pytest models/test_adapters.py::TestSafetyScore -o addopts= -p no:cacheprovider -q
+write:
+  globs:
+    # Source modules under models/ ONLY. The glob engine has no negation and
+    # ProofLoop's built-in test-path detection is JS/TS-only (it does not treat
+    # Python test_*.py as tests), so a broad "models/**" would let the agent edit
+    # models/test_adapters.py. We therefore enumerate non-test source paths so
+    # test files are outside the write allow-list and get denied.
+    - "models/__init__.py"
+    - "models/safety_router.py"
+    - "models/circuit_wrapper.py"
+    - "models/llama_guard/adapter.py"
+    - "models/llama_guard/__init__.py"
+    - "models/shieldgemma/adapter.py"
+    - "models/shieldgemma/__init__.py"
+delete: deny
+attempts: 4
+accept: branch
