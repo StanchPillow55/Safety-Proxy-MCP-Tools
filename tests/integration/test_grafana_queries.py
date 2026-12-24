@@ -33,9 +33,17 @@ def queries():
 
 @pytest.fixture(scope="module")
 def connection():
-    command.upgrade(Config("alembic.ini"), "head")
-    with create_engine(os.environ["DATABASE_URL"]).connect() as conn:
-        # Rolled back at the end
+    """The migrated schema, apart from tables that other tests create and drop."""
+    base = os.environ["DATABASE_URL"]
+    url = f"{base}{'&' if '?' in base else '?'}options=-csearch_path=grafana_test"
+    admin = create_engine(base, isolation_level="AUTOCOMMIT").connect()
+    admin.execute(text("DROP SCHEMA IF EXISTS grafana_test CASCADE"))
+    admin.execute(text("CREATE SCHEMA grafana_test"))
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("DATABASE_URL", url)  # infra/alembic/env.py reads it
+        command.upgrade(Config("alembic.ini"), "head")
+    engine = create_engine(url)
+    with engine.connect() as conn:
         conn.execute(
             text(
                 "INSERT INTO decisions (ts, tenant_id, agent_id, tool, op, allow, rules_hit, scores, latency_ms)"
@@ -44,6 +52,9 @@ def connection():
             )
         )
         yield conn
+    engine.dispose()
+    admin.execute(text("DROP SCHEMA grafana_test CASCADE"))
+    admin.close()
 
 
 @pytest.mark.parametrize("sql", queries())
