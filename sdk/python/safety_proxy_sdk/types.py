@@ -60,6 +60,7 @@ class MCPResponse:
     """MCP tool invocation response."""
 
     decision: Decision
+    allow: bool = False
     result: Optional[Dict[str, Any]] = None
     reason: Optional[str] = None
     rules_hit: List[str] = field(default_factory=list)

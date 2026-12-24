@@ -49,7 +49,8 @@ class SafetyProxyShim:
             Dict containing result or error
 
         Raises:
-            httpx.HTTPStatusError: If the proxy denies the request (403)
+            ToolCallBlockedError: If the proxy denies the request
+            httpx.HTTPStatusError: If the proxy answers with any other error
         """
         import time
 
@@ -65,7 +66,7 @@ class SafetyProxyShim:
         try:
             response = await self.session.post(f"{self.proxy_url}/mcp/call", json=payload)
             response.raise_for_status()
-            return response.json()
+            decision = response.json()
 
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 403:
@@ -79,6 +80,17 @@ class SafetyProxyShim:
                     rules_hit=error_detail.get("rules_hit", []),
                 )
             raise
+
+        # A policy denial is a normal answer (HTTP 200) with "allow": false
+        if decision.get("allow") is not True:
+            logger.warning(f"Tool call blocked by Safety-Proxy: {tool_name}.{operation}")
+            raise ToolCallBlockedError(
+                tool=tool_name,
+                operation=operation,
+                reason="; ".join(decision.get("rationale") or ["Denied by policy"]),
+                rules_hit=decision.get("rules_hit"),
+            )
+        return decision
 
     def wrap_tool(self, tool_name: str, operation: str = "call"):
         """
@@ -97,25 +109,9 @@ class SafetyProxyShim:
                 # Convert function args to tool args dict
                 tool_args = kwargs.copy()
 
-                # Call through proxy first
-                try:
-                    result = await self.call_tool(
-                        tool_name=tool_name, operation=operation, args=tool_args
-                    )
-
-                    # If allowed, execute the actual tool
-                    if result.get("decision", {}).get("allow"):
-                        return await func(*args, **kwargs)
-                    else:
-                        raise ToolCallBlockedError(
-                            tool=tool_name, operation=operation, reason="Denied by policy"
-                        )
-
-                except ToolCallBlockedError:
-                    raise
-                except Exception as e:
-                    logger.error(f"Error in wrapped tool {tool_name}: {e}")
-                    raise
+                # Raises ToolCallBlockedError unless the proxy allows the call
+                await self.call_tool(tool_name=tool_name, operation=operation, args=tool_args)
+                return await func(*args, **kwargs)
 
             return wrapper
 

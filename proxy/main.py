@@ -78,6 +78,7 @@ class DecisionOut(BaseModel):
     allow: bool = Field(..., description="Whether to allow the request")
     decision: str = Field("allow", description="Allow or deny string ('allow'|'deny')")
     rationale: List[str] = Field(..., description="Decision rationale")
+    reason: Optional[str] = Field(None, description="Rationale as one line, when denied")
     rules_hit: List[str] = Field(..., description="Rules that matched")
     risk: float = Field(..., description="Risk score (0-1)")
     trace_id: str = Field(..., description="Trace ID for observability")
@@ -204,6 +205,7 @@ def internal_db_info():
     return {"database_url": get_database_url(), "tables_created": has_table("decisions")}
 
 
+@app.post("/v1/invoke", response_model=DecisionOut)
 @app.post("/mcp/call", response_model=DecisionOut)
 async def mcp_call(
     payload: Union[MCPCallIn, MCPRequestV1],
@@ -366,6 +368,7 @@ async def mcp_call(
             "allow": dec["allow"],
             "decision": decision_str,
             "rationale": dec["rationale"],
+            "reason": None if dec["allow"] else "; ".join(dec["rationale"]) or "Denied by policy",
             "rules_hit": dec["rules_hit"],
             "risk": dec["risk"],
             "trace_id": dec["trace_id"],

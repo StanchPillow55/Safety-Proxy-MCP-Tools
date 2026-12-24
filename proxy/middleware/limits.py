@@ -105,7 +105,7 @@ class LimitsMiddleware(BaseHTTPMiddleware):
         agent_id = None
         tool = None
 
-        if request.url.path == "/mcp/call" and request.method == "POST":
+        if request.url.path in ("/mcp/call", "/v1/invoke") and request.method == "POST":
             # Parse request body to get agent_id and tool
             try:
                 body = await request.body()

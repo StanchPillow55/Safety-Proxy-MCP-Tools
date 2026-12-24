@@ -5,6 +5,7 @@ Main client class for interacting with Safety-Proxy.
 """
 
 import logging
+import os
 from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Dict, Optional
@@ -35,23 +36,28 @@ class SafetyProxyClient:
 
     def __init__(
         self,
-        proxy_url: str = "http://127.0.0.1:8000",
+        proxy_url: Optional[str] = None,
         agent_id: str = "default_agent",
-        timeout: float = 30.0,
+        timeout: Optional[float] = None,
         validate_schema: bool = True,
     ):
         """
         Initialize Safety-Proxy client.
 
         Args:
-            proxy_url: URL of the Safety-Proxy service
+            proxy_url: URL of the Safety-Proxy service (default: SAFETY_PROXY_URL, then
+                http://127.0.0.1:8000)
             agent_id: Unique identifier for this agent
-            timeout: Request timeout in seconds
+            timeout: Request timeout in seconds (default: SAFETY_PROXY_TIMEOUT, then 30)
             validate_schema: Whether to validate requests/responses against schema
         """
-        self.proxy_url = proxy_url.rstrip("/")
+        self.proxy_url = (
+            proxy_url or os.getenv("SAFETY_PROXY_URL") or "http://127.0.0.1:8000"
+        ).rstrip("/")
         self.agent_id = agent_id
-        self.timeout = timeout
+        self.timeout = (
+            timeout if timeout is not None else float(os.getenv("SAFETY_PROXY_TIMEOUT", "30"))
+        )
         self.validate_schema = validate_schema
         self._session: Optional[httpx.AsyncClient] = None
 
@@ -83,7 +89,7 @@ class SafetyProxyClient:
             span_id: Optional span ID for tracing (16 hex chars)
 
         Returns:
-            Tool execution result if allowed
+            The proxy's decision if allowed. The proxy does not run the tool; the caller does.
 
         Raises:
             ToolCallBlockedError: If the call is blocked by safety policy
@@ -120,16 +126,16 @@ class SafetyProxyClient:
                 validate_response(response_data)
 
             # Check decision
-            if response_data.get("decision") == "deny":
+            if response_data.get("allow") is not True:
                 raise ToolCallBlockedError(
                     tool=tool,
                     operation=operation,
-                    reason=response_data.get("reason", "Access denied"),
+                    reason=response_data.get("reason") or "Access denied",
                     rules_hit=response_data.get("rules_hit", []),
                     model_scores=response_data.get("model_scores", {}),
                 )
 
-            return response_data.get("result", {})
+            return response_data
 
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 403:
@@ -138,7 +144,7 @@ class SafetyProxyClient:
                 raise ToolCallBlockedError(
                     tool=tool,
                     operation=operation,
-                    reason=error_data.get("error", {}).get("message", "Access denied"),
+                    reason=error_data.get("message") or error_data.get("detail") or "Access denied",
                     rules_hit=[],
                 )
             raise

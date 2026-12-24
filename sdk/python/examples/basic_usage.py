@@ -78,7 +78,7 @@ async def example_blocked_operations():
             print("  ✓ Blocked as expected!")
             print(f"  Reason: {e.reason}")
             print(f"  Rules hit: {e.rules_hit}")
-            print(f"  Model scores: {e.model_scores}")
+            print(f"  Rules hit: {e.rules_hit}")
         except Exception as e:
             print(f"  ✗ Unexpected error: {e}")
 
@@ -185,7 +185,7 @@ async def main():
     print("Safety-Proxy Python SDK - Basic Usage Examples")
     print("=" * 60)
     print("\nNote: Make sure Safety-Proxy is running at http://127.0.0.1:8000")
-    print("Run: uvicorn proxy_server:app --host 0.0.0.0 --port 8000")
+    print("Run: python proxy_server.py")
     print()
 
     try:

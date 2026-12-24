@@ -47,9 +47,9 @@ export class SafetyProxyClient {
     timeout?: number;
     validateSchema?: boolean;
   } = {}) {
-    this.proxyUrl = (options.proxyUrl || 'http://127.0.0.1:8000').replace(/\/$/, '');
+    this.proxyUrl = (options.proxyUrl || process.env.SAFETY_PROXY_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
     this.agentId = options.agentId || 'default_agent';
-    this.timeout = options.timeout || 30000; // milliseconds
+    this.timeout = options.timeout || Number(process.env.SAFETY_PROXY_TIMEOUT) || 30000; // milliseconds
     this.validateSchema = options.validateSchema !== false;
 
     this.httpClient = axios.create({
@@ -70,7 +70,7 @@ export class SafetyProxyClient {
    * @param userCtx - Optional user context (role, session, etc.)
    * @param traceId - Optional distributed trace ID (32 hex chars)
    * @param spanId - Optional span ID for tracing (16 hex chars)
-   * @returns Tool execution result if allowed
+   * @returns The proxy's decision if allowed. The proxy does not run the tool; the caller does.
    * @throws {ToolCallBlockedError} If the call is blocked by safety policy
    * @throws {Error} If there's a network/server error
    */
@@ -81,7 +81,7 @@ export class SafetyProxyClient {
     userCtx?: Record<string, any>,
     traceId?: string,
     spanId?: string
-  ): Promise<any> {
+  ): Promise<MCPResponse> {
     // Build request
     const request: MCPRequest = {
       ts: new Date().toISOString().replace('+00:00', 'Z').replace(/\.\d{3}/, ''),
@@ -110,7 +110,7 @@ export class SafetyProxyClient {
       }
 
       // Check decision
-      if (responseData.decision === 'deny') {
+      if (responseData.allow !== true) {
         throw new ToolCallBlockedError(
           tool,
           operation,
@@ -120,7 +120,7 @@ export class SafetyProxyClient {
         );
       }
 
-      return responseData.result || {};
+      return responseData;
     } catch (error) {
       if (axios.isAxiosError(error)) {
         const axiosError = error as AxiosError;
@@ -130,7 +130,7 @@ export class SafetyProxyClient {
           throw new ToolCallBlockedError(
             tool,
             operation,
-            errorData?.error?.message || 'Access denied',
+            errorData?.message || errorData?.detail || 'Access denied',
             [],
             {}
           );
@@ -141,24 +141,27 @@ export class SafetyProxyClient {
   }
 
   /**
-   * Create a wrapper function that mediates tool calls through Safety-Proxy.
+   * Wrap a tool so that it runs only when Safety-Proxy allows the call.
    * 
    * @param toolName - Tool name
    * @param operation - Operation name
-   * @returns A wrapper function
+   * @param tool - The function to run when allowed
+   * @returns The guarded function
    * 
    * @example
    * ```typescript
-   * const readFile = client.wrapTool('file_system', 'read_file');
+   * const readFile = client.wrapTool('file_system', 'read_file', ({ path }) => fs.readFile(path));
    * const content = await readFile({ path: '/home/user/file.txt' });
    * ```
    */
   wrapTool<T = any>(
     toolName: string,
-    operation: string = 'call'
+    operation: string,
+    tool: (args: Record<string, any>) => T | Promise<T>
   ): (args: Record<string, any>) => Promise<T> {
     return async (args: Record<string, any>): Promise<T> => {
-      return await this.invokeTool(toolName, operation, args);
+      await this.invokeTool(toolName, operation, args);
+      return await tool(args);
     };
   }
 

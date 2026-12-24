@@ -62,5 +62,5 @@ def validate_response(response: Dict[str, Any]) -> None:
         raise ValueError("decision must be 'allow' or 'deny'")
 
     # If denied, reason should be present
-    if decision == "deny" and "reason" not in response:
+    if decision == "deny" and not response.get("reason"):
         raise ValueError("reason is required for denied requests")
