@@ -1,14 +1,12 @@
 """Multi-tenant support for Safety-Proxy.
 
 Provides per-tenant:
-- Policy bundles and signing keys
 - API key authentication
-- Rate limits and quotas
-- Data partitioning
-- Metrics isolation
+- Rate limits and tool allowlists
+- tenant_id on audit records and usage counters
 
-Tenant isolation ensures cross-tenant access is blocked and all data
-is properly partitioned by tenant_id.
+Every tenant is judged by the same policies: policy_bundle_path, policy_signing_key_path,
+max_requests_per_day and max_storage_mb are read from the file but not enforced.
 """
 
 import hashlib
@@ -228,8 +226,8 @@ class TenantManager:
                         rate_limit_rpm=tenant_config.get("rate_limit_rpm"),
                         rate_limit_burst=tenant_config.get("rate_limit_burst"),
                         allowed_tools=(
-                            set(tenant_config.get("allowed_tools", []))
-                            if tenant_config.get("allowed_tools")
+                            set(tenant_config["allowed_tools"])
+                            if tenant_config.get("allowed_tools") is not None
                             else None
                         ),
                         max_requests_per_day=tenant_config.get("max_requests_per_day"),

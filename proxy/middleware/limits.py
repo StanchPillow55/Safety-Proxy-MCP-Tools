@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from proxy.config import get_limits_config
+from proxy.tenancy import TenantConfig, get_tenant_manager, get_tenant_rate_limit_key
 
 logger = logging.getLogger(__name__)
 
@@ -101,11 +102,24 @@ class LimitsMiddleware(BaseHTTPMiddleware):
             except ValueError:
                 pass  # Invalid content-length header, let it through
 
+        # With multi-tenancy on, the API key decides the tenant and no key means no access
+        is_mcp_call = request.method == "POST" and request.url.path in ("/mcp/call", "/v1/invoke")
+        tenants = get_tenant_manager()
+        tenant = None
+        if tenants.enabled and is_mcp_call:
+            tenant = tenants.get_tenant_by_api_key(request.headers.get("x-api-key", ""))
+            if tenant is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={"error": "Unauthorized", "message": "Unknown or disabled API key"},
+                )
+            request.state.tenant = tenant
+
         # For MCP calls, extract agent_id and tool for rate limiting and allowlist checks
         agent_id = None
         tool = None
 
-        if request.url.path in ("/mcp/call", "/v1/invoke") and request.method == "POST":
+        if is_mcp_call:
             # Parse request body to get agent_id and tool
             try:
                 body = await request.body()
@@ -123,7 +137,7 @@ class LimitsMiddleware(BaseHTTPMiddleware):
 
         # 2. Check rate limit (if agent_id available)
         if agent_id and self.config.rate_limit_enabled:
-            rate_limit_result = self._check_rate_limit(agent_id)
+            rate_limit_result = self._check_rate_limit(agent_id, tenant)
             if not rate_limit_result["allowed"]:
                 logger.warning(f"Rate limit exceeded for agent: {agent_id}")
                 return JSONResponse(
@@ -132,7 +146,7 @@ class LimitsMiddleware(BaseHTTPMiddleware):
                         "error": "Too Many Requests",
                         "message": f"Rate limit exceeded for agent '{agent_id}'",
                         "retry_after": rate_limit_result.get("retry_after", 60),
-                        "limit": self.config.rate_limit_rpm,
+                        "limit": rate_limit_result["limit"],
                     },
                     headers={"Retry-After": str(rate_limit_result.get("retry_after", 60))},
                 )
@@ -148,7 +162,7 @@ class LimitsMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         return response
 
-    def _check_rate_limit(self, agent_id: str) -> dict:
+    def _check_rate_limit(self, agent_id: str, tenant: Optional[TenantConfig] = None) -> dict:
         """Check rate limit using Redis token bucket algorithm.
 
         Token bucket parameters:
@@ -158,6 +172,7 @@ class LimitsMiddleware(BaseHTTPMiddleware):
 
         Args:
             agent_id: Agent identifier
+            tenant: The caller's tenant, whose own limits and buckets then apply
 
         Returns:
             Dict with 'allowed' (bool) and optional 'retry_after' (int seconds)
@@ -167,6 +182,10 @@ class LimitsMiddleware(BaseHTTPMiddleware):
             return {"allowed": True}
 
         key = f"rate_limit:{agent_id}"
+        rpm, burst = self.config.rate_limit_rpm, self.config.rate_limit_burst
+        if tenant:
+            key = get_tenant_rate_limit_key(tenant.tenant_id, agent_id)
+            rpm, burst = tenant.get_rate_limit_rpm(rpm), tenant.get_rate_limit_burst(burst)
         now = time.time()
 
         try:
@@ -180,16 +199,16 @@ class LimitsMiddleware(BaseHTTPMiddleware):
 
             # Initialize bucket if first request
             if tokens_str is None or last_update_str is None:
-                tokens = float(self.config.rate_limit_burst)
+                tokens = float(burst)
                 last_update = now
             else:
                 tokens = float(tokens_str)
                 last_update = float(last_update_str)
 
             # Refill tokens based on time elapsed
-            tokens_per_second = self.config.rate_limit_rpm / 60.0
+            tokens_per_second = rpm / 60.0
             elapsed = now - last_update
-            tokens = min(self.config.rate_limit_burst, tokens + (elapsed * tokens_per_second))
+            tokens = min(burst, tokens + (elapsed * tokens_per_second))
 
             # Check if request can be allowed
             if tokens >= 1.0:
@@ -207,7 +226,7 @@ class LimitsMiddleware(BaseHTTPMiddleware):
                 tokens_needed = 1.0 - tokens
                 retry_after = int(tokens_needed / tokens_per_second) + 1
 
-                return {"allowed": False, "retry_after": retry_after}
+                return {"allowed": False, "retry_after": retry_after, "limit": rpm}
 
         except Exception as e:
             logger.error(f"Rate limit check failed for {agent_id}: {e}")

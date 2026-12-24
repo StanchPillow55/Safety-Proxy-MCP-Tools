@@ -20,6 +20,7 @@ from proxy.middleware.auth import AuthMiddleware, User, get_current_user, requir
 from proxy.middleware.limits import LimitsMiddleware, tool_denied_response
 from proxy.quota import QuotaConfig, UsageTracker, get_usage_tracker, record_usage
 from proxy.telemetry import init_otel, tracer
+from proxy.tenancy import get_tenant_manager, set_current_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -281,6 +282,16 @@ async def mcp_call(
     if denial_reason:
         return tool_denied_response(call_in.context.agent_id, call_in.context.tool, denial_reason)
 
+    # The tenant that the limits middleware found from the API key; None without multi-tenancy
+    tenant = getattr(request.state, "tenant", None)
+    if tenant:
+        allowed, reason = get_tenant_manager().validate_tenant_access(
+            tenant, call_in.context.tool, call_in.context.agent_id
+        )
+        if not allowed:
+            return tool_denied_response(call_in.context.agent_id, call_in.context.tool, reason)
+    set_current_tenant(tenant)
+
     # 2. Prevent agent-controlled metadata from granting authority
     FORBIDDEN_METADATA = {
         "bypass",
@@ -384,6 +395,7 @@ async def mcp_call(
         # After the response is sent, so a slow Redis does not delay the decision
         background_tasks.add_task(
             record_usage,
+            tenant_id=tenant.tenant_id if tenant else "default",
             agent_id=call_in.context.agent_id,
             decision=decision_str,
             bytes_in=len(await request.body()),

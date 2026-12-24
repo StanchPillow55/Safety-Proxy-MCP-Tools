@@ -51,6 +51,7 @@ class DecisionWriter:
         trace_id: str,
         span_id: str,
         policy_sha: str,
+        tenant_id: str = "default",
     ) -> asyncio.Future:
         """Write decision to database asynchronously.
 
@@ -67,6 +68,7 @@ class DecisionWriter:
             trace_id: OTEL trace ID
             span_id: OTEL span ID
             policy_sha: Policy bundle SHA256
+            tenant_id: Tenant the agent belongs to
 
         Returns:
             Future that resolves when write completes
@@ -83,6 +85,7 @@ class DecisionWriter:
             trace_id=trace_id,
             span_id=span_id,
             policy_sha=policy_sha,
+            tenant_id=tenant_id,
         )
 
     def _write_sync(
@@ -97,6 +100,7 @@ class DecisionWriter:
         trace_id: str,
         span_id: str,
         policy_sha: str,
+        tenant_id: str = "default",
     ) -> Optional[int]:
         """Synchronous write operation (called from thread pool).
 
@@ -124,6 +128,7 @@ class DecisionWriter:
                     trace_id=trace_id,
                     span_id=span_id,
                     policy_sha=policy_sha,
+                    tenant_id=tenant_id,
                 )
                 db.add(decision)
                 db.commit()

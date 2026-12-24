@@ -29,6 +29,7 @@ def proxy_client(monkeypatch, tmp_path):
     adapters = ("models.llama_guard.adapter", "models.shieldgemma.adapter")
     for module in ("proxy.decision_engine", *adapters):
         monkeypatch.setattr(f"{module}.FAIL_SAFE_DENY", False)
+    monkeypatch.setattr(proxy.decision_engine, "_safety_router", None)
     monkeypatch.setattr(proxy.decision_engine, "opa_allow", lambda *a, **k: True)
     monkeypatch.setenv("AGENT_ALLOWLIST_PATH", "tests/fixtures/gateway_allowlist.yaml")
     monkeypatch.setattr(proxy.config, "_limits_config", None)

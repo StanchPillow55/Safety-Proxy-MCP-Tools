@@ -36,6 +36,7 @@ from proxy.otel import (
 from proxy.policy_manager import get_policy_manager
 from proxy.slack import SlackNotifier
 from proxy.slack_alerter import get_slack_alerter
+from proxy.tenancy import get_current_tenant
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
@@ -376,6 +377,9 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
 
         # 5. Persist to database
         try:
+            tenant = get_current_tenant()
+            tenant_id = tenant.tenant_id if tenant else "default"
+            elapsed_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)
             try:
                 writer = get_decision_writer()
                 writer.write_decision(
@@ -385,7 +389,8 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                     allow=decision.allow,
                     rules_hit=decision.rules_hit,
                     scores={"model": decision.risk, "threshold": combiner.risk_threshold},
-                    latency_ms=0,
+                    latency_ms=elapsed_ms,
+                    tenant_id=tenant_id,
                     trace_id=trace_id,
                     span_id=span_id,
                     policy_sha=policy_sha,
@@ -400,7 +405,8 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                     allow=1 if decision.allow else 0,
                     rules_hit=decision.rules_hit,
                     scores={"model": decision.risk, "threshold": combiner.risk_threshold},
-                    latency_ms=0,
+                    latency_ms=elapsed_ms,
+                    tenant_id=tenant_id,
                     trace_id=trace_id,
                     policy_sha=policy_sha,
                 )
