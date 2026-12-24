@@ -27,8 +27,7 @@ def main():
     # Check if report exists
     if not args.report.exists():
         print(f"⚠️  Report file not found: {args.report}")
-        print("No tests were run, skipping assertion (exit 0 for smoke test)")
-        sys.exit(0)
+        sys.exit(1)
 
     # Load report
     try:
@@ -36,6 +35,10 @@ def main():
             report = json.load(f)
     except json.JSONDecodeError as e:
         print(f"❌ Failed to parse report: {e}")
+        sys.exit(1)
+
+    if report.get("metadata", {}).get("dry_run"):
+        print("❌ This is a dry-run report: the proxy was not contacted, nothing was measured")
         sys.exit(1)
 
     # Extract metrics
@@ -55,8 +58,8 @@ def main():
 
     # Check if any tests were run
     if attack_tests == 0 and benign_tests == 0:
-        print("⚠️  No tests were run, skipping assertion (exit 0 for smoke test)")
-        sys.exit(0)
+        print("❌ No tests were run, so there is nothing to assert")
+        sys.exit(1)
 
     # Validate thresholds
     failures = []
