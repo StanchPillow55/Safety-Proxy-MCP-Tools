@@ -598,3 +598,71 @@ agents:
 
         # Now delete_file should be allowed
         assert config.is_tool_allowed("test-agent", "delete_file") is True
+
+
+class TestAllowlistFailsClosed:
+    """Without a usable allowlist file, every tool must be denied."""
+
+    @pytest.fixture
+    def path(self, tmp_path, monkeypatch):
+        path = tmp_path / "allowlist.yaml"
+        monkeypatch.setenv("AGENT_ALLOWLIST_PATH", str(path))
+        monkeypatch.setenv("ALLOWLIST_ENABLED", "true")
+        return path
+
+    GOOD = "agents:\n  - agent_id: a\n    allowed_tools: [read_file]\n"
+
+    def test_missing_file_denies(self, path):
+        assert LimitsConfig().is_tool_allowed("a", "read_file") is False
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "",
+            "agents: [unclosed",
+            "other: 1\n",
+            "agents:\n",
+            "agents: []\n",
+            "agents:\n  - just-a-string\n",
+            "agents:\n  - agent_id: a\n    allowed_tools: []\n",
+        ],
+    )
+    def test_unusable_file_denies(self, path, content):
+        path.write_text(content)
+        assert LimitsConfig().is_tool_allowed("a", "read_file") is False
+
+    def test_reload_after_file_removed_then_restored(self, path):
+        path.write_text(self.GOOD)
+        config = LimitsConfig()
+        assert config.is_tool_allowed("a", "read_file") is True
+
+        path.unlink()
+        config.reload_allowlists()
+        assert config.is_tool_allowed("a", "read_file") is False
+
+        path.write_text(self.GOOD)
+        config.reload_allowlists()
+        assert config.is_tool_allowed("a", "read_file") is True
+
+    def test_explicitly_disabled_still_allows(self, path, monkeypatch):
+        monkeypatch.setenv("ALLOWLIST_ENABLED", "false")
+        assert LimitsConfig().is_tool_allowed("a", "read_file") is True
+
+    def test_middleware_returns_403_when_file_missing(self, path):
+        from fastapi import FastAPI
+
+        from proxy.middleware.limits import LimitsMiddleware
+
+        config = LimitsConfig()
+        config.rate_limit_enabled = False
+        test_app = FastAPI()
+        test_app.add_middleware(LimitsMiddleware, config=config)
+
+        @test_app.post("/mcp/call")
+        async def call():
+            return {"reached": True}
+
+        response = TestClient(test_app).post(
+            "/mcp/call", json={"context": {"agent_id": "a", "tool": "read_file"}}
+        )
+        assert response.status_code == 403

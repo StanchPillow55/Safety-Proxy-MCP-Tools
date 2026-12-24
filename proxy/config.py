@@ -36,6 +36,8 @@ class LimitsConfig:
 
         # Cache for loaded allowlists
         self._allowlists: Optional[Dict[str, Set[str]]] = None
+        # False until a usable allowlist file has been loaded; while False, deny all tools
+        self._allowlists_usable = False
 
         logger.info(
             f"LimitsConfig initialized: max_body={self.max_body_bytes} bytes, "
@@ -49,7 +51,9 @@ class LimitsConfig:
             agent_id: Agent identifier
 
         Returns:
-            Set of allowed tool names, or None if no allowlist configured
+            Set of allowed tool names. Empty (deny all) if the allowlist file is
+            missing, unreadable or defines no allowlists. None if allowlists are
+            disabled, or the file is valid but covers neither this agent nor "default".
         """
         if not self.allowlist_enabled:
             logger.debug("Tool allowlists disabled")
@@ -58,6 +62,10 @@ class LimitsConfig:
         # Load allowlists on first access
         if self._allowlists is None:
             self._load_allowlists()
+
+        # Fail closed: without a usable allowlist file, no tool is allowed
+        if not self._allowlists_usable:
+            return set()
 
         # Return allowlist for agent, or default allowlist if available
         allowlist = self._allowlists.get(agent_id)
@@ -68,13 +76,17 @@ class LimitsConfig:
         return allowlist
 
     def _load_allowlists(self):
-        """Load tool allowlists from YAML configuration file."""
+        """Load tool allowlists from YAML configuration file.
+
+        If no usable allowlist can be loaded, all tools are denied.
+        """
         allowlist_path = Path(self.allowlist_path)
+        self._allowlists_usable = False
 
         if not allowlist_path.exists():
-            logger.warning(
+            logger.error(
                 f"Allowlist file not found: {allowlist_path}. "
-                "All tools will be allowed by default."
+                "All tools will be denied until it is restored and reloaded."
             )
             self._allowlists = {}
             return
@@ -84,7 +96,9 @@ class LimitsConfig:
                 data = yaml.safe_load(f)
 
             if not data or "agents" not in data:
-                logger.warning(f"Invalid allowlist format in {allowlist_path}")
+                logger.error(
+                    f"Invalid allowlist format in {allowlist_path}. All tools will be denied."
+                )
                 self._allowlists = {}
                 return
 
@@ -100,10 +114,20 @@ class LimitsConfig:
                         f"Loaded allowlist for {agent_id}: {len(tools)} tools allowed"
                     )
 
+            if not self._allowlists:
+                logger.error(
+                    f"No allowlists defined in {allowlist_path}. All tools will be denied."
+                )
+                return
+
+            self._allowlists_usable = True
             logger.info(f"Loaded allowlists for {len(self._allowlists)} agents")
 
         except Exception as e:
-            logger.error(f"Failed to load allowlists from {allowlist_path}: {e}")
+            logger.error(
+                f"Failed to load allowlists from {allowlist_path}: {e}. "
+                "All tools will be denied."
+            )
             self._allowlists = {}
 
     def reload_allowlists(self):

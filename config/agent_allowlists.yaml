@@ -1,8 +1,11 @@
 # Agent Tool Allowlists Configuration
 #
 # This file defines which tools each agent is allowed to use.
-# If an agent is not listed, or if no allowlist is configured,
-# all tools are allowed by default.
+# An agent that is not listed gets the "default" allowlist below. If there is no
+# "default" entry either, all tools are allowed for that agent.
+#
+# If this file is missing, invalid or defines no allowlists, all tools are denied.
+# To turn allowlists off on purpose, set ALLOWLIST_ENABLED=false.
 #
 # Format:
 #   agents:
