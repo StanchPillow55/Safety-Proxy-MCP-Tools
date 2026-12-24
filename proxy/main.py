@@ -130,6 +130,7 @@ async def startup():
         logger.error(f"Failed to initialize database: {e}")
 
     load_models_if_configured()
+    get_usage_tracker()  # Connect now: a missing Redis would otherwise stall the first calls
 
     logger.info("Safety Proxy startup complete")
 

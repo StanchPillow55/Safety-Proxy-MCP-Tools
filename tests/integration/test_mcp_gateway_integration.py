@@ -22,6 +22,8 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 def disposable_workspace(tmp_path):

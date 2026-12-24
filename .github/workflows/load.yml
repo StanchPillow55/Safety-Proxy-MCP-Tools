@@ -53,7 +53,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
+        pip install -r requirements-dev.txt locust
     
     - name: Start proxy server
       run: |
@@ -77,7 +77,11 @@ jobs:
         REDIS_URL: redis://localhost:6379/0
         PROXY_HOST: 0.0.0.0
         PROXY_PORT: 8000
-        MODEL_TIMEOUT_MS: 5000
+        # Policies alone: no OPA server and no model weights here, and the seeds use many tools
+        OPA_ENABLED: "false"
+        FAIL_SAFE_DENY: "false"
+        ALLOWLIST_ENABLED: "false"
+        RATE_LIMIT_ENABLED: "false"
     
     - name: Run load test with Locust
       id: load
@@ -101,7 +105,6 @@ jobs:
           --run-time 5m \
           --headless \
           --html artifacts/load-test-report.html \
-          --json artifacts/load-test-stats.json \
           --csv artifacts/load-test \
           --stop-timeout 10
         
@@ -118,40 +121,20 @@ jobs:
       run: |
         # Parse Locust stats and create summary
         python - <<'PYTHON'
+        import csv
         import json
-        import sys
-        from pathlib import Path
-        
-        stats_file = Path("artifacts/load-test-stats.json")
-        if not stats_file.exists():
-            print("⚠️  Load test stats not found")
-            sys.exit(1)
-        
-        with open(stats_file) as f:
-            stats = json.load(f)
-        
-        # Extract aggregated stats
-        total_stats = None
-        for stat in stats:
-            if stat.get("name") == "Aggregated":
-                total_stats = stat
-                break
-        
-        if not total_stats:
-            print("⚠️  No aggregated stats found")
-            sys.exit(1)
-        
-        # Calculate metrics
-        total_requests = total_stats.get("num_requests", 0)
-        total_failures = total_stats.get("num_failures", 0)
+
+        with open("artifacts/load-test_stats.csv") as f:
+            total = next(row for row in csv.DictReader(f) if row["Name"] == "Aggregated")
+
+        total_requests = int(total["Request Count"])
+        total_failures = int(total["Failure Count"])
         error_rate = total_failures / total_requests if total_requests > 0 else 1.0
-        
-        avg_response_time = total_stats.get("average_response_time", 0)
-        p95_response_time = total_stats.get("response_time_percentile_95", 0)
-        p99_response_time = total_stats.get("response_time_percentile_99", 0)
-        
-        requests_per_sec = total_stats.get("requests_per_second", 0)
-        
+        avg_response_time = float(total["Average Response Time"])
+        p95_response_time = float(total["95%"])
+        p99_response_time = float(total["99%"])
+        requests_per_sec = float(total["Requests/s"])
+
         # Create report JSON for threshold validation
         report = {
             "stats": {
@@ -186,11 +169,11 @@ jobs:
       run: |
         # Enforce SLO thresholds for load tests
         # P95 latency ≤150ms, error rate <1%
+        set -o pipefail
         python scripts/ci_assert.py artifacts/load-report.json \
           --type load \
           --p95 150 \
-          --max-error 0.01 \
-          --output artifacts/load-threshold-summary.md
+          --max-error 0.01 | tee artifacts/load-threshold-summary.md
         
         if [ $? -ne 0 ]; then
           echo "❌ LOAD TEST THRESHOLDS FAILED - PR WILL BE BLOCKED"
@@ -212,7 +195,6 @@ jobs:
         name: load-test-results-${{ github.sha }}
         path: |
           artifacts/load-test-report.html
-          artifacts/load-test-stats.json
           artifacts/load-report.json
           artifacts/load-threshold-summary.md
           artifacts/load-test_stats.csv

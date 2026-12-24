@@ -15,6 +15,8 @@ from models.llama_guard.adapter import LlamaGuardAdapter
 from models.safety_router import AggregationStrategy, SafetyRouter
 from proxy.combiner import DecisionCombiner
 
+pytestmark = pytest.mark.integration
+
 # The settings are read at import, so each case needs its own process
 HTTP_CALL = """
 import json, sys

@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
-"""CI Assertion Script for Smoke Test Validation.
-
-Validates exploit suite results against relaxed thresholds for smoke tests.
-"""
+"""Fail a CI run whose exploit or load report misses its thresholds."""
 
 import argparse
 import json
 import sys
 from pathlib import Path
+
+
+def check_load(report, args):
+    """Check the report that .github/workflows/load.yml writes, then exit."""
+    stats = report["stats"]
+    p95, error_rate = stats["response_time_p95"], stats["error_rate"]
+    print(f"Requests: {stats['total_requests']}")
+    print(f"P95 latency: {p95:.1f}ms (threshold: ≤{args.p95:.1f}ms)")
+    print(f"Error rate: {error_rate:.2%} (threshold: ≤{args.max_error:.2%})")
+    if stats["total_requests"] == 0 or p95 > args.p95 or error_rate > args.max_error:
+        print("❌ Load thresholds failed")
+        sys.exit(1)
+    print("✅ Load thresholds met")
+    sys.exit(0)
 
 
 def main():
@@ -21,6 +32,12 @@ def main():
     )
     parser.add_argument(
         "--p95", type=float, default=500, help="Maximum p95 latency in ms (default: 500)"
+    )
+    parser.add_argument(
+        "--type", choices=["exploit", "load"], default="exploit", help="Kind of report"
+    )
+    parser.add_argument(
+        "--max-error", type=float, default=0.01, help="Load only: maximum error rate"
     )
     args = parser.parse_args()
 
@@ -36,6 +53,9 @@ def main():
     except json.JSONDecodeError as e:
         print(f"❌ Failed to parse report: {e}")
         sys.exit(1)
+
+    if args.type == "load":
+        check_load(report, args)
 
     if report.get("metadata", {}).get("dry_run"):
         print("❌ This is a dry-run report: the proxy was not contacted, nothing was measured")

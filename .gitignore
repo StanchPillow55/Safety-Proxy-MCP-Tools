@@ -49,3 +49,7 @@ credentials.json
 service-account.json
 *.key
 *.pem
+
+# Node SDK
+node_modules/
+sdk/node/dist/
