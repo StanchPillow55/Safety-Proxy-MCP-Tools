@@ -1,15 +1,12 @@
-# Ops UI (Streamlit)
+# Ops UI
 
-This folder contains a Streamlit-based operations UI for the Safety Proxy project.
+One page with recent decisions, rule counts and latency. [dashboard/](../dashboard/README.md) shows
+the same and more; this one can also fetch a trace from Tempo.
 
-How to run:
-
-```powershell
-cd ops_ui
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-streamlit run streamlit_app.py
+```bash
+pip install -r ops_ui/requirements.txt
+streamlit run ops_ui/streamlit_app.py
 ```
 
-The UI reads decision data from the `DATABASE_URL` environment variable (defaults to sqlite:///../decisions.db).
+Run it from the repository root. It reads `DATABASE_URL` (default `sqlite:///./decisions.db`, the
+proxy's own default) and, for traces, `TEMPO_URL`. It has no login; keep it on your machine.

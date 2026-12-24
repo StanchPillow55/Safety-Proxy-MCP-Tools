@@ -12,11 +12,10 @@ setup(
     name="safety-proxy-sdk",
     version="1.0.0",
     author="Safety-Proxy Team",
-    author_email="info@safety-proxy.dev",
     description="Python SDK for Safety-Proxy MCP integration",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/your-org/safety-proxy",
+    url="https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools",
     packages=find_packages(),
     classifiers=[
         "Development Status :: 4 - Beta",
@@ -46,8 +45,8 @@ setup(
     },
     keywords="safety proxy mcp ai security policy",
     project_urls={
-        "Bug Reports": "https://github.com/your-org/safety-proxy/issues",
-        "Source": "https://github.com/your-org/safety-proxy",
-        "Documentation": "https://github.com/your-org/safety-proxy/docs",
+        "Bug Reports": "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/issues",
+        "Source": "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools",
+        "Documentation": "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/blob/main/sdk/python/README.md",
     },
 )

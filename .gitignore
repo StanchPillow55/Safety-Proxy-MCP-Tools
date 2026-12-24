@@ -43,7 +43,6 @@ models/*.pt
 # Secrets
 .env.*
 !.env.example
-!.env.performance
 private_keys.json
 credentials.json
 service-account.json
@@ -53,3 +52,6 @@ service-account.json
 # Node SDK
 node_modules/
 sdk/node/dist/
+
+# Tenant API keys
+config/tenants.yaml

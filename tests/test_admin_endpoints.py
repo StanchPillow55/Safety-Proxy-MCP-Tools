@@ -509,6 +509,8 @@ if __name__ == "__main__":
 )
 def test_admin_without_auth_is_local_only(client_host, content_type, status):
     """The validate endpoint runs submitted Python, so it must not be open to a network."""
+    from proxy.main import app
+
     remote = TestClient(app, client=(client_host, 50000))
     response = remote.post(
         "/admin/policy/validate",
