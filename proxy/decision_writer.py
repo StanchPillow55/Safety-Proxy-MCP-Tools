@@ -114,7 +114,11 @@ class DecisionWriter:
                     tool=redact_pii(tool) if isinstance(tool, str) else tool,
                     op=redact_pii(op) if isinstance(op, str) else op,
                     allow=allow,
-                    rules_hit=[redact_pii(r) if isinstance(r, str) else r for r in rules_hit] if rules_hit else [],
+                    rules_hit=(
+                        [redact_pii(r) if isinstance(r, str) else r for r in rules_hit]
+                        if rules_hit
+                        else []
+                    ),
                     scores=scores,
                     latency_ms=latency_ms,
                     trace_id=trace_id,

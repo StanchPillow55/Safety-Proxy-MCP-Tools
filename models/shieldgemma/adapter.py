@@ -222,7 +222,6 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
 
         start_time = time.time()
         text_redacted = redact_text_for_logging(validated.text)
-        fallback_used = False
 
         # Start OTEL span if available
         span = None
@@ -267,7 +266,6 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
                 logger.info(
                     f"Attempting fallback to {self.fallback_adapter.model_name}: {text_redacted}"
                 )
-                fallback_used = True
 
                 try:
                     # Use remaining time for fallback, minimum 1s

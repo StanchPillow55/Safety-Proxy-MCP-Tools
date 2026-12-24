@@ -6,12 +6,12 @@ Main client class for interacting with Safety-Proxy.
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
 from functools import wraps
+from typing import Any, Dict, Optional
 
 import httpx
 
-from .types import MCPRequest, MCPResponse, Decision
+from .types import MCPRequest
 from .validation import validate_request, validate_response
 
 logger = logging.getLogger(__name__)
@@ -20,10 +20,10 @@ logger = logging.getLogger(__name__)
 class SafetyProxyClient:
     """
     Client for Safety-Proxy MCP integration.
-    
+
     Handles tool call mediation through Safety-Proxy with automatic
     request/response validation against JSON Schema.
-    
+
     Example:
         >>> async with SafetyProxyClient(agent_id="my-agent") as client:
         ...     result = await client.invoke_tool(
@@ -42,7 +42,7 @@ class SafetyProxyClient:
     ):
         """
         Initialize Safety-Proxy client.
-        
+
         Args:
             proxy_url: URL of the Safety-Proxy service
             agent_id: Unique identifier for this agent
@@ -73,7 +73,7 @@ class SafetyProxyClient:
     ) -> Dict[str, Any]:
         """
         Invoke a tool through Safety-Proxy.
-        
+
         Args:
             tool: Tool name (e.g., "file_system")
             operation: Operation to perform (e.g., "read_file")
@@ -81,10 +81,10 @@ class SafetyProxyClient:
             user_ctx: Optional user context (role, session, etc.)
             trace_id: Optional distributed trace ID (32 hex chars)
             span_id: Optional span ID for tracing (16 hex chars)
-            
+
         Returns:
             Tool execution result if allowed
-            
+
         Raises:
             ToolCallBlockedError: If the call is blocked by safety policy
             httpx.HTTPError: If there's a network/server error
@@ -146,7 +146,7 @@ class SafetyProxyClient:
     def wrap_tool(self, tool_name: str, operation: str = "call"):
         """
         Decorator to wrap a tool function with Safety-Proxy mediation.
-        
+
         Usage:
             >>> @client.wrap_tool("http_request", "GET")
             ... async def get_url(url: str) -> dict:
@@ -161,9 +161,7 @@ class SafetyProxyClient:
                 tool_args = kwargs.copy()
 
                 # Call through proxy
-                result = await self.invoke_tool(
-                    tool=tool_name, operation=operation, args=tool_args
-                )
+                await self.invoke_tool(tool=tool_name, operation=operation, args=tool_args)
 
                 # If allowed, execute actual function
                 return await func(*args, **kwargs)
@@ -200,7 +198,7 @@ class ToolCallBlockedError(Exception):
     ):
         """
         Initialize ToolCallBlockedError.
-        
+
         Args:
             tool: Tool name that was blocked
             operation: Operation that was blocked

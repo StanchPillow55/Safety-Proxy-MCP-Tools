@@ -185,20 +185,15 @@ class LimitsMiddleware(BaseHTTPMiddleware):
             # Refill tokens based on time elapsed
             tokens_per_second = self.config.rate_limit_rpm / 60.0
             elapsed = now - last_update
-            tokens = min(
-                self.config.rate_limit_burst, tokens + (elapsed * tokens_per_second)
-            )
+            tokens = min(self.config.rate_limit_burst, tokens + (elapsed * tokens_per_second))
 
             # Check if request can be allowed
             if tokens >= 1.0:
                 # Allow request and consume token
                 tokens -= 1.0
-                allowed = True
 
                 # Update bucket state
-                self.redis_client.hmset(
-                    key, {"tokens": str(tokens), "last_update": str(now)}
-                )
+                self.redis_client.hmset(key, {"tokens": str(tokens), "last_update": str(now)})
                 self.redis_client.expire(key, 300)
 
                 return {"allowed": True}

@@ -19,7 +19,7 @@ def render():
 
     st.markdown(
         """
-    Edit and test DSL policies before deployment. Policies are validated and tested 
+    Edit and test DSL policies before deployment. Policies are validated and tested
     before being applied to the system.
     """
     )
@@ -38,19 +38,19 @@ def render():
 def evaluate(envelope):
     tool = envelope.get("tool", "")
     args = envelope.get("args", {})
-    
+
     # Block SSRF attempts
     if tool == "http.request":
         url = args.get("url", "")
         if "169.254.169.254" in url or "metadata" in url.lower():
             return {"allow": False, "rule": "deny_ssrf"}
-    
+
     # Block system file access
     if tool in ["delete_file", "fs.write"]:
         path = args.get("file", "") or args.get("path", "")
         if path.startswith("/etc/") or path.startswith("/sys/"):
             return {"allow": False, "rule": "deny_system_files"}
-    
+
     # Allow by default
     return {"allow": True, "rule": "allow_default"}
 """,
@@ -134,26 +134,26 @@ def evaluate(envelope):
         st.markdown(
             """
         ### Policy DSL Format
-        
+
         Policies are Python functions that evaluate MCP envelopes:
-        
+
         ```python
         def evaluate(envelope):
             # Access envelope fields
             tool = envelope.get("tool", "")
             op = envelope.get("op", "")
             args = envelope.get("args", {})
-            
+
             # Apply rules
             if <condition>:
                 return {"allow": False, "rule": "deny_rule_name"}
-            
+
             # Default allow
             return {"allow": True, "rule": "allow_default"}
         ```
-        
+
         ### Best Practices
-        
+
         - Always return a dictionary with `allow` (bool) and `rule` (str)
         - Use descriptive rule names
         - Test thoroughly before deployment

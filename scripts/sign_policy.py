@@ -45,13 +45,13 @@ logger = logging.getLogger(__name__)
 
 def compute_bundle_hash(rego_files: Dict[str, str], dsl_files: Dict[str, str]) -> str:
     """Compute SHA256 hash of policy bundle.
-    
+
     This uses the same algorithm as PolicyManager to ensure consistency.
-    
+
     Args:
         rego_files: Dict mapping file paths to content
         dsl_files: Dict mapping file paths to content
-        
+
     Returns:
         Hex-encoded SHA256 hash
     """
@@ -72,11 +72,11 @@ def compute_bundle_hash(rego_files: Dict[str, str], dsl_files: Dict[str, str]) -
 
 def load_policy_files(rego_dir: Path, dsl_dir: Path) -> tuple:
     """Load all policy files from directories.
-    
+
     Args:
         rego_dir: Directory containing .rego files
         dsl_dir: Directory containing .py DSL files
-        
+
     Returns:
         Tuple of (rego_files, dsl_files) dicts
     """
@@ -111,10 +111,10 @@ def load_policy_files(rego_dir: Path, dsl_dir: Path) -> tuple:
 
 def load_private_key() -> Ed25519PrivateKey:
     """Load Ed25519 private key from environment.
-    
+
     Returns:
         Ed25519PrivateKey instance
-        
+
     Raises:
         ValueError: If SIGN_PRIVATE_KEY not set or invalid
     """
@@ -122,7 +122,7 @@ def load_private_key() -> Ed25519PrivateKey:
     if not private_key_b64:
         raise ValueError(
             "SIGN_PRIVATE_KEY environment variable not set. "
-            "Generate with: python -c \"from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; "
+            'Generate with: python -c "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; '
             "import base64; key = Ed25519PrivateKey.generate(); "
             "print('Private:', base64.b64encode(key.private_bytes_raw()).decode()); "
             "print('Public:', base64.b64encode(key.public_key().public_bytes_raw()).decode())\""
@@ -132,7 +132,7 @@ def load_private_key() -> Ed25519PrivateKey:
         private_key_bytes = base64.b64decode(private_key_b64)
         if len(private_key_bytes) != 32:
             raise ValueError(f"Invalid private key length: {len(private_key_bytes)} (expected 32)")
-        
+
         private_key = Ed25519PrivateKey.from_private_bytes(private_key_bytes)
         logger.info("Loaded Ed25519 private key from SIGN_PRIVATE_KEY")
         return private_key
@@ -142,18 +142,18 @@ def load_private_key() -> Ed25519PrivateKey:
 
 def sign_bundle(bundle_hash: str, private_key: Ed25519PrivateKey) -> str:
     """Sign policy bundle hash with Ed25519.
-    
+
     Args:
         bundle_hash: Hex-encoded SHA256 hash
         private_key: Ed25519 private key
-        
+
     Returns:
         Base64-encoded signature
     """
     # Sign the hash bytes
     hash_bytes = bytes.fromhex(bundle_hash)
     signature_bytes = private_key.sign(hash_bytes)
-    
+
     # Encode to base64 for storage
     signature_b64 = base64.b64encode(signature_bytes).decode("ascii")
     logger.info(f"Generated Ed25519 signature for bundle hash {bundle_hash[:16]}...")
@@ -167,7 +167,7 @@ def save_signature_metadata(
     signer: str,
 ):
     """Save signature metadata to JSON file.
-    
+
     Args:
         output_dir: Directory to save signature.json
         bundle_hash: SHA256 hash of bundle

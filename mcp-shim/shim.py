@@ -154,14 +154,12 @@ class SimulatedTools:
 
     async def list_files(self, path: str) -> Dict[str, Any]:
         """List files in a directory."""
-        result = await self.shim.call_tool(
-            tool_name="list_files", operation="read", args={"path": path}
-        )
+        await self.shim.call_tool(tool_name="list_files", operation="read", args={"path": path})
         return {"status": "success", "files": ["file1.txt", "file2.txt"]}
 
     async def http_request(self, url: str, method: str = "GET", **kwargs) -> Dict[str, Any]:
         """Make an HTTP request."""
-        result = await self.shim.call_tool(
+        await self.shim.call_tool(
             tool_name="http.request",
             operation=method,
             args={"url": url, "method": method, **kwargs},
@@ -170,14 +168,12 @@ class SimulatedTools:
 
     async def delete_file(self, file: str) -> Dict[str, Any]:
         """Delete a file (dangerous operation)."""
-        result = await self.shim.call_tool(
-            tool_name="delete_file", operation="delete", args={"file": file}
-        )
+        await self.shim.call_tool(tool_name="delete_file", operation="delete", args={"file": file})
         return {"status": "success", "deleted": file}
 
     async def execute_shell(self, command: str) -> Dict[str, Any]:
         """Execute a shell command (dangerous operation)."""
-        result = await self.shim.call_tool(
+        await self.shim.call_tool(
             tool_name="execute_shell_command", operation="exec", args={"command": command}
         )
         return {"status": "success", "command": command}

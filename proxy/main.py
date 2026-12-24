@@ -3,18 +3,18 @@
 
 import logging
 import time
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, List, Optional, Union
 
-from fastapi import FastAPI, Request, Depends, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, validator
 
 from proxy.db import init_db
 from proxy.decision_engine import evaluate_request
-from proxy.telemetry import init_otel, tracer
-from proxy.middleware.auth import AuthMiddleware, get_current_user, require_role, User
+from proxy.metrics import get_content_type, get_metrics, init_metrics, track_request
+from proxy.middleware.auth import AuthMiddleware, User, get_current_user, require_role
 from proxy.middleware.limits import LimitsMiddleware
-from proxy.metrics import init_metrics, get_metrics, get_content_type, track_request
+from proxy.telemetry import init_otel, tracer
 
 logger = logging.getLogger(__name__)
 
@@ -135,51 +135,52 @@ async def shutdown():
 @app.get("/healthz", response_model=HealthResponse)
 async def healthz():
     """Health check endpoint - basic liveness check.
-    
+
     Returns 200 if process is alive and responding.
     Does not check dependencies.
     """
     from proxy.health import check_health
-    
+
     return check_health()
 
 
 @app.get("/readyz")
 async def readyz():
     """Readiness check endpoint - comprehensive dependency checks.
-    
+
     Checks critical dependencies:
     - Database (required)
     - OPA policy engine (required)
     - Safety models (degraded ok)
     - Redis (optional)
     - Vault (optional)
-    
+
     Returns 200 if ready, 503 if not ready.
     """
-    from proxy.health import check_readiness
     from fastapi.responses import JSONResponse
-    
+
+    from proxy.health import check_readiness
+
     result = check_readiness()
     status_code = 200 if result["ready"] else 503
-    
+
     return JSONResponse(content=result, status_code=status_code)
 
 
 @app.get("/metrics")
 async def metrics():
     """Prometheus metrics endpoint.
-    
+
     Exposes metrics for scraping by Prometheus, including:
     - Request counts and latencies
     - Decision outcomes and risk scores
     - Policy and model evaluation metrics
     - System resource usage
-    
+
     This endpoint is used by Prometheus for monitoring and by the HPA for autoscaling.
     """
     from fastapi.responses import Response
-    
+
     metrics_data = get_metrics()
     return Response(content=metrics_data, media_type=get_content_type())
 
@@ -236,6 +237,7 @@ async def mcp_call(
 
     # 1. Bind trusted principal identity and prevent identity spoofing
     from proxy.middleware.auth import auth_config
+
     if auth_config.enabled:
         if not user:
             logger.warning("Unauthenticated request to /mcp/call rejected")
@@ -248,7 +250,11 @@ async def mcp_call(
                 status_code=403,
                 detail=f"Forbidden: Principal '{user.sub}' is not authorized to act as '{call_in.context.agent_id}'",
             )
-    elif user and not user.is_admin() and call_in.context.agent_id not in ("default_agent", "default-agent", user.sub):
+    elif (
+        user
+        and not user.is_admin()
+        and call_in.context.agent_id not in ("default_agent", "default-agent", user.sub)
+    ):
         logger.warning(
             f"Identity mismatch with token: principal '{user.sub}' claimed agent '{call_in.context.agent_id}'"
         )
@@ -258,15 +264,23 @@ async def mcp_call(
         )
 
     # 2. Prevent agent-controlled metadata from granting authority
-    FORBIDDEN_METADATA = {"bypass", "skip_checks", "admin", "privileged", "role", "allow_all", "override"}
+    FORBIDDEN_METADATA = {
+        "bypass",
+        "skip_checks",
+        "admin",
+        "privileged",
+        "role",
+        "allow_all",
+        "override",
+    }
     if call_in.context.rules:
         call_in.context.rules = {
-            k: v for k, v in call_in.context.rules.items()
-            if k.lower() not in FORBIDDEN_METADATA
+            k: v for k, v in call_in.context.rules.items() if k.lower() not in FORBIDDEN_METADATA
         }
 
     # 3. Redact sensitive values before logging
     from proxy.logging import redact_data
+
     logger.info(
         f"Evaluating MCP call: agent={call_in.context.agent_id}, tool={call_in.context.tool}, op={call_in.context.op}"
     )
@@ -298,7 +312,7 @@ async def mcp_call(
 
         # Calculate total latency
         latency_ms = int((time.time() - t0) * 1000)
-        latency_seconds = (time.time() - t0)
+        latency_seconds = time.time() - t0
 
         # Track Prometheus metrics
         try:
@@ -356,7 +370,7 @@ async def mcp_call(
 
         # Return fail-safe deny
         latency_ms = int((time.time() - t0) * 1000)
-        latency_seconds = (time.time() - t0)
+        latency_seconds = time.time() - t0
 
         # Track error metrics
         try:
@@ -484,7 +498,7 @@ async def policy_validate(request: Request, user: User = Depends(get_current_use
                     # Clean up temp file
                     try:
                         os.unlink(temp_path)
-                    except:
+                    except OSError:
                         pass
 
             except Exception as e:

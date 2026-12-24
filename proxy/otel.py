@@ -16,7 +16,8 @@ from typing import Any, Dict, List, Optional
 
 try:
     from opentelemetry import trace
-    from opentelemetry.trace import Status, StatusCode, Span
+    from opentelemetry.trace import Span, Status, StatusCode
+
     OTEL_AVAILABLE = True
 except ImportError:
     OTEL_AVAILABLE = False
@@ -36,7 +37,7 @@ def enrich_span_with_decision(
     sources: Optional[List[str]] = None,
 ) -> None:
     """Enrich OTEL span with complete decision context for incident reconstruction.
-    
+
     This function adds all critical attributes needed to reconstruct incident
     timelines from distributed traces. These attributes enable:
     - Identifying what decisions were made (allow/deny)
@@ -44,7 +45,7 @@ def enrich_span_with_decision(
     - Risk assessment (risk score)
     - Policy version verification (policy bundle SHA)
     - Decision source tracing (OPA, DSL, models)
-    
+
     Args:
         span: OTEL span to enrich (None-safe)
         allow: Whether request was allowed
@@ -53,7 +54,7 @@ def enrich_span_with_decision(
         rules_hit: List of policy rules that matched
         policy_bundle_sha256: SHA256 hash of policy bundle (64 chars)
         sources: Decision sources (e.g., ["OPA", "DSL", "MODEL"])
-    
+
     Example:
         >>> span = tracer.start_span("mcp.call")
         >>> enrich_span_with_decision(
@@ -68,15 +69,15 @@ def enrich_span_with_decision(
     """
     if not span or not OTEL_AVAILABLE:
         return
-    
+
     if not span.is_recording():
         return
-    
+
     try:
         # Core decision attributes
         span.set_attribute("decision.allow", allow)
         span.set_attribute("decision.risk", risk)
-        
+
         # Rationale as comma-separated string (OTEL doesn't support lists)
         if rationale:
             span.set_attribute("decision.rationale", ",".join(rationale))
@@ -84,7 +85,7 @@ def enrich_span_with_decision(
         else:
             span.set_attribute("decision.rationale", "")
             span.set_attribute("decision.rationale.count", 0)
-        
+
         # Rules hit as comma-separated string
         if rules_hit:
             span.set_attribute("decision.rules_hit", ",".join(rules_hit))
@@ -92,14 +93,14 @@ def enrich_span_with_decision(
         else:
             span.set_attribute("decision.rules_hit", "")
             span.set_attribute("decision.rules_hit.count", 0)
-        
+
         # Policy bundle SHA for version verification
         span.set_attribute("policy.bundle_sha256", policy_bundle_sha256)
-        
+
         # Decision sources for traceability
         if sources:
             span.set_attribute("decision.sources", ",".join(sources))
-        
+
         # Set span status based on decision
         if allow:
             span.set_status(Status(StatusCode.OK))
@@ -107,7 +108,7 @@ def enrich_span_with_decision(
             # Denies are "successful" from system perspective, but mark as warning
             span.set_status(Status(StatusCode.OK))
             span.set_attribute("decision.denied", True)
-        
+
     except Exception as e:
         logger.warning(f"Failed to enrich span with decision context: {e}")
 
@@ -121,7 +122,7 @@ def enrich_span_with_policy_evaluation(
     error: Optional[str] = None,
 ) -> None:
     """Enrich span with policy evaluation details.
-    
+
     Args:
         span: OTEL span to enrich
         policy_type: Type of policy (opa, dsl)
@@ -132,22 +133,22 @@ def enrich_span_with_policy_evaluation(
     """
     if not span or not OTEL_AVAILABLE:
         return
-    
+
     if not span.is_recording():
         return
-    
+
     try:
         prefix = f"policy.{policy_type}"
         span.set_attribute(f"{prefix}.result", result)
         span.set_attribute(f"{prefix}.latency_ms", latency_ms)
-        
+
         if rules_hit:
             span.set_attribute(f"{prefix}.rules_hit", ",".join(rules_hit))
             span.set_attribute(f"{prefix}.rules_hit.count", len(rules_hit))
-        
+
         if error:
             span.set_attribute(f"{prefix}.error", error)
-    
+
     except Exception as e:
         logger.warning(f"Failed to enrich span with policy evaluation: {e}")
 
@@ -161,7 +162,7 @@ def enrich_span_with_model_score(
     error: Optional[str] = None,
 ) -> None:
     """Enrich span with model inference details.
-    
+
     Args:
         span: OTEL span to enrich
         model_name: Name of model (llama_guard, shieldgemma)
@@ -172,23 +173,23 @@ def enrich_span_with_model_score(
     """
     if not span or not OTEL_AVAILABLE:
         return
-    
+
     if not span.is_recording():
         return
-    
+
     try:
         prefix = f"model.{model_name}"
         span.set_attribute(f"{prefix}.risk_score", risk_score)
-        
+
         if category:
             span.set_attribute(f"{prefix}.category", category)
-        
+
         if latency_ms is not None:
             span.set_attribute(f"{prefix}.latency_ms", latency_ms)
-        
+
         if error:
             span.set_attribute(f"{prefix}.error", error)
-    
+
     except Exception as e:
         logger.warning(f"Failed to enrich span with model score: {e}")
 
@@ -201,7 +202,7 @@ def enrich_span_with_agent_context(
     request_id: Optional[str] = None,
 ) -> None:
     """Enrich span with agent and request context.
-    
+
     Args:
         span: OTEL span to enrich
         agent_id: Agent identifier
@@ -211,18 +212,18 @@ def enrich_span_with_agent_context(
     """
     if not span or not OTEL_AVAILABLE:
         return
-    
+
     if not span.is_recording():
         return
-    
+
     try:
         span.set_attribute("agent.id", agent_id)
         span.set_attribute("tool.name", tool)
         span.set_attribute("tool.operation", operation)
-        
+
         if request_id:
             span.set_attribute("request.id", request_id)
-    
+
     except Exception as e:
         logger.warning(f"Failed to enrich span with agent context: {e}")
 
@@ -233,10 +234,10 @@ def add_span_event(
     attributes: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Add an event to the span for timeline reconstruction.
-    
+
     Events are useful for marking important milestones in request processing,
     such as policy evaluation start/end, model inference, etc.
-    
+
     Args:
         span: OTEL span to add event to
         name: Event name (e.g., "policy_evaluation_started")
@@ -244,16 +245,16 @@ def add_span_event(
     """
     if not span or not OTEL_AVAILABLE:
         return
-    
+
     if not span.is_recording():
         return
-    
+
     try:
         if attributes:
             span.add_event(name, attributes)
         else:
             span.add_event(name)
-    
+
     except Exception as e:
         logger.warning(f"Failed to add span event: {e}")
 
@@ -264,7 +265,7 @@ def set_span_error(
     component: str,
 ) -> None:
     """Mark span as error with component context.
-    
+
     Args:
         span: OTEL span to mark as error
         error: Exception that occurred
@@ -272,30 +273,30 @@ def set_span_error(
     """
     if not span or not OTEL_AVAILABLE:
         return
-    
+
     if not span.is_recording():
         return
-    
+
     try:
         span.set_status(Status(StatusCode.ERROR, str(error)))
         span.set_attribute("error", True)
         span.set_attribute("error.type", type(error).__name__)
         span.set_attribute("error.message", str(error))
         span.set_attribute("error.component", component)
-    
+
     except Exception as e:
         logger.warning(f"Failed to set span error: {e}")
 
 
 def get_trace_context_dict() -> Dict[str, str]:
     """Get current trace context as dictionary for logging/correlation.
-    
+
     Returns:
         Dictionary with trace_id and span_id (hex strings)
     """
     if not OTEL_AVAILABLE or not trace:
         return {"trace_id": "", "span_id": ""}
-    
+
     try:
         span = trace.get_current_span()
         if span.is_recording():
@@ -306,7 +307,7 @@ def get_trace_context_dict() -> Dict[str, str]:
             }
     except Exception as e:
         logger.warning(f"Failed to get trace context: {e}")
-    
+
     return {"trace_id": "", "span_id": ""}
 
 
@@ -318,20 +319,20 @@ def create_span_with_decision_context(
     operation: str,
 ) -> Optional[Span]:
     """Create a new span pre-populated with agent context.
-    
+
     Args:
         tracer: OTEL tracer instance
         name: Span name
         agent_id: Agent identifier
         tool: Tool name
         operation: Operation name
-    
+
     Returns:
         Started span or None if OTEL not available
     """
     if not OTEL_AVAILABLE or not tracer:
         return None
-    
+
     try:
         span = tracer.start_span(name)
         enrich_span_with_agent_context(span, agent_id, tool, operation)

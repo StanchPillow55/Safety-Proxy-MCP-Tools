@@ -6,7 +6,7 @@ Test categories:
 - Input validation
 - Fallback chain behavior
 - Timeout handling with fallback
-- Deterministic behavior  
+- Deterministic behavior
 - OTEL tracing with fallback_used attribute
 """
 
@@ -238,7 +238,7 @@ class TestOTELTracingWithFallback:
             calls = mock_span.set_attribute.call_args_list
             fallback_calls = [c for c in calls if c[0][0] == "fallback_used"]
             assert len(fallback_calls) > 0
-            assert fallback_calls[0][0][1] == False
+            assert fallback_calls[0][0][1] is False
 
     def test_otel_fallback_used_true_on_timeout(self, adapter_with_fallback, mock_llama_guard):
         """Test fallback_used=true when fallback is triggered."""
@@ -262,7 +262,7 @@ class TestOTELTracingWithFallback:
             calls = mock_span.set_attribute.call_args_list
             fallback_calls = [c for c in calls if c[0][0] == "fallback_used"]
             # Should have True after fallback
-            assert any(c[0][1] == True for c in fallback_calls)
+            assert any(c[0][1] is True for c in fallback_calls)
 
     def test_otel_fallback_adapter_name_recorded(self, adapter_with_fallback, mock_llama_guard):
         """Test fallback adapter name is recorded in OTEL span."""

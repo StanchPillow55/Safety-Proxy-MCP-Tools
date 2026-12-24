@@ -346,7 +346,7 @@ def some_other_function():
 def evaluate(context, data):
     tool = context.get("tool", "")
     path = data.get("path", "")
-    
+
     if "/etc" in path:
         return {"deny": True, "reason": "System path access denied"}
     return {"deny": False}

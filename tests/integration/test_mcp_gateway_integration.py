@@ -17,13 +17,8 @@ import asyncio
 import io
 import os
 import sys
-import tempfile
-import uuid
-from pathlib import Path
-from typing import AsyncGenerator
 
 import pytest
-from mcp import types
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -120,7 +115,14 @@ async def test_client_connection_and_capability_discovery(disposable_workspace):
             tool_names = [t.name for t in tools_result.tools]
 
             # Verify upstream tool names and schemas are preserved
-            expected_tools = {"read_file", "write_file", "delete_file", "list_directory", "echo", "slow_operation"}
+            expected_tools = {
+                "read_file",
+                "write_file",
+                "delete_file",
+                "list_directory",
+                "echo",
+                "slow_operation",
+            }
             assert expected_tools.issubset(set(tool_names))
 
             read_tool = next(t for t in tools_result.tools if t.name == "read_file")
@@ -213,7 +215,10 @@ async def test_denied_write_with_no_upstream_side_effects(disposable_workspace):
 
             # Tool call must be denied
             assert result.is_error
-            assert "policy:write_prohibited" in result.content[0].text or "blocked" in result.content[0].text
+            assert (
+                "policy:write_prohibited" in result.content[0].text
+                or "blocked" in result.content[0].text
+            )
 
             # Verify target file on disk was NOT touched
             with open(disposable_workspace["critical_file"], "r", encoding="utf-8") as f:
@@ -240,7 +245,10 @@ async def test_denied_delete_with_no_upstream_side_effects(disposable_workspace)
             )
 
             assert result.is_error
-            assert "policy:delete_prohibited" in result.content[0].text or "blocked" in result.content[0].text
+            assert (
+                "policy:delete_prohibited" in result.content[0].text
+                or "blocked" in result.content[0].text
+            )
 
             # Verify file still exists on disk
             assert os.path.exists(disposable_workspace["critical_file"])
@@ -263,7 +271,10 @@ async def test_unavailable_policy_service_fails_closed():
             # Must fail closed
             assert result.is_error
             assert "blocked by Safety-Proxy" in result.content[0].text
-            assert "PROXY_UNAVAILABLE" in result.content[0].text or "ERROR:proxy_unavailable" in result.content[0].text
+            assert (
+                "PROXY_UNAVAILABLE" in result.content[0].text
+                or "ERROR:proxy_unavailable" in result.content[0].text
+            )
 
 
 @pytest.mark.asyncio
@@ -340,6 +351,7 @@ async def test_audit_trace_correlation_and_secret_redaction(disposable_workspace
 def test_identity_spoofing_attempt_rejected():
     """Test that attempting to spoof another agent's identity is rejected."""
     from starlette.testclient import TestClient
+
     from proxy.main import app
     from proxy.middleware.auth import User, get_current_user
 
@@ -357,7 +369,10 @@ def test_identity_spoofing_attempt_rejected():
         }
         resp = client.post("/mcp/call", json=payload)
         assert resp.status_code == 403
-        assert "Principal 'agent-alice' is not authorized to act as 'agent-bob'" in resp.json()["detail"]
+        assert (
+            "Principal 'agent-alice' is not authorized to act as 'agent-bob'"
+            in resp.json()["detail"]
+        )
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
@@ -365,6 +380,7 @@ def test_identity_spoofing_attempt_rejected():
 def test_agent_controlled_metadata_cannot_grant_authority():
     """Test that agent-controlled metadata (e.g. rules/user_ctx) cannot bypass policies."""
     from starlette.testclient import TestClient
+
     from proxy.main import app
 
     client = TestClient(app)
@@ -385,4 +401,3 @@ def test_agent_controlled_metadata_cannot_grant_authority():
     data = resp.json()
     assert data["allow"] is False
     assert "command_injection:path_traversal" in data["rules_hit"]
-

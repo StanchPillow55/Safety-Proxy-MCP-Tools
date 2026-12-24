@@ -9,45 +9,43 @@ Validates that no PII (SSN, credit cards, emails) appears in:
 Uses seeded PII test data to ensure comprehensive coverage.
 """
 
-import pytest
-from datetime import datetime
 from unittest.mock import Mock, patch
 
+import pytest
+
+from proxy.decision_writer import DecisionWriter
 from proxy.logging import (
-    redact_pii,
-    redact_ssn,
-    redact_credit_card,
-    redact_email,
-    redact_dict,
-    redact_list,
-    contains_pii,
-    get_pii_types,
-    SSN_MASK,
     CC_MASK,
     EMAIL_MASK,
+    SSN_MASK,
+    contains_pii,
+    get_pii_types,
+    redact_credit_card,
+    redact_dict,
+    redact_email,
+    redact_list,
+    redact_pii,
+    redact_ssn,
 )
 from proxy.schemas import (
-    MCPToolRequest,
-    MCPToolResponse,
     DecisionRecord,
-    SpanAttributes,
     LogEntry,
+    MCPToolRequest,
+    SpanAttributes,
 )
-from proxy.decision_writer import DecisionWriter
-
 
 # Seeded PII test data
 PII_TEST_CASES = {
     "ssn": [
         "123-45-6789",  # Standard format
         "123 45 6789",  # Space-separated
-        "123456789",    # No separators
+        "123456789",  # No separators
     ],
     "credit_card": [
         "4532-1234-5678-9010",  # Visa with dashes
-        "4532123456789010",     # Visa without separators
+        "4532123456789010",  # Visa without separators
         "5425-2334-3010-9903",  # Mastercard
-        "3782-822463-10005",    # Amex (15 digits)
+        "3782-822463-10005",  # Amex (15 digits)
     ],
     "email": [
         "john.doe@example.com",
@@ -89,17 +87,14 @@ class TestRedactionFunctions:
 
     def test_redact_pii_combined(self):
         """Test redaction of multiple PII types in same text."""
-        text = (
-            "User 123-45-6789 with email john@example.com "
-            "paid with card 4532-1234-5678-9010"
-        )
+        text = "User 123-45-6789 with email john@example.com " "paid with card 4532-1234-5678-9010"
         result = redact_pii(text)
-        
+
         # All PII should be redacted
         assert "123-45-6789" not in result
         assert "john@example.com" not in result
         assert "4532-1234-5678-9010" not in result
-        
+
         # Masks should be present
         assert SSN_MASK in result
         assert EMAIL_MASK in result
@@ -118,14 +113,14 @@ class TestRedactionFunctions:
                 "amount": 100,
             },
         }
-        
+
         result = redact_dict(data)
-        
+
         # PII should be redacted
         assert "123-45-6789" not in str(result)
         assert "user@example.com" not in str(result)
         assert "4532-1234-5678-9010" not in str(result)
-        
+
         # Structure should be preserved
         assert result["user"]["address"] == "123 Main St"
         assert result["payment"]["amount"] == 100
@@ -141,14 +136,14 @@ class TestRedactionFunctions:
             ["card: 4532-1234-5678-9010"],
             42,
         ]
-        
+
         result = redact_list(data)
-        
+
         # PII should be redacted
         assert "123-45-6789" not in str(result)
         assert "test@example.com" not in str(result)
         assert "4532-1234-5678-9010" not in str(result)
-        
+
         # Non-PII should be preserved
         assert result[3] == 42
 
@@ -163,7 +158,7 @@ class TestRedactionFunctions:
         """Test identification of specific PII types."""
         text = "SSN: 123-45-6789, Email: user@example.com, Card: 4532-1234-5678-9010"
         pii_types = get_pii_types(text)
-        
+
         assert "ssn" in pii_types
         assert "email" in pii_types
         assert "credit_card" in pii_types
@@ -181,14 +176,14 @@ class TestSchemaRedaction:
             args={"cc": "4532-1234-5678-9010"},  # Contains card
             user_ctx={"email": "admin@company.com"},
         )
-        
+
         # PII should be redacted in the model
         assert SSN_MASK in request.agent_id
         assert "123-45-6789" not in request.agent_id
-        
+
         assert EMAIL_MASK in request.op
         assert "user@example.com" not in request.op
-        
+
         # Check dumped data
         data = request.model_dump_redacted()
         assert "4532-1234-5678-9010" not in str(data)
@@ -208,14 +203,14 @@ class TestSchemaRedaction:
             span_id="span456",
             policy_sha="abc123",
         )
-        
+
         db_dict = record.to_db_dict()
-        
+
         # All PII should be redacted
         assert "123-45-6789" not in str(db_dict)
         assert "4532-1234-5678-9010" not in str(db_dict)
         assert "john@example.com" not in str(db_dict)
-        
+
         # Masks should be present
         assert SSN_MASK in db_dict["agent_id"]
         assert CC_MASK in db_dict["tool"]
@@ -235,9 +230,9 @@ class TestSchemaRedaction:
             span_id="span012",
             policy_sha="def456",
         )
-        
+
         attrs = record.to_span_attributes()
-        
+
         # PII should be redacted in span attributes
         assert "123-45-6789" not in str(attrs)
         assert "user@example.com" not in str(attrs)
@@ -250,9 +245,9 @@ class TestSchemaRedaction:
             message="User 123-45-6789 logged in from email@example.com",
             context={"card": "4532-1234-5678-9010"},
         )
-        
+
         log_dict = entry.to_dict()
-        
+
         # PII should be redacted
         assert "123-45-6789" not in log_dict["message"]
         assert "email@example.com" not in log_dict["message"]
@@ -267,9 +262,9 @@ class TestDatabaseRedaction:
         """Test DecisionWriter redacts PII before writing to DB."""
         mock_session = Mock()
         mock_session_class.return_value = mock_session
-        
+
         writer = DecisionWriter()
-        
+
         # Submit decision with PII
         future = writer.write_decision(
             agent_id="user-123-45-6789",
@@ -283,20 +278,20 @@ class TestDatabaseRedaction:
             span_id="span",
             policy_sha="sha",
         )
-        
+
         # Wait for write to complete
         future.result(timeout=2)
-        
+
         # Check that Decision was created with redacted data
         assert mock_session.add.called
         decision = mock_session.add.call_args[0][0]
-        
+
         # PII should NOT be in database record
         assert "123-45-6789" not in decision.agent_id
         assert "john@example.com" not in decision.tool
         assert "4532-1234-5678-9010" not in decision.op
         assert "987-65-4321" not in str(decision.rules_hit)
-        
+
         # Masks should be present
         assert SSN_MASK in decision.agent_id
 
@@ -305,9 +300,9 @@ class TestDatabaseRedaction:
         """Test multiple PII types are redacted in single write."""
         mock_session = Mock()
         mock_session_class.return_value = mock_session
-        
+
         writer = DecisionWriter()
-        
+
         # Complex case with multiple PII types
         future = writer.write_decision(
             agent_id="SSN:123-45-6789 Email:user@example.com",
@@ -321,11 +316,11 @@ class TestDatabaseRedaction:
             span_id="span",
             policy_sha="sha",
         )
-        
+
         future.result(timeout=2)
-        
+
         decision = mock_session.add.call_args[0][0]
-        
+
         # All PII types should be redacted
         assert "123-45-6789" not in decision.agent_id
         assert "user@example.com" not in decision.agent_id
@@ -348,37 +343,37 @@ class TestSpanAttributeRedaction:
                 "safe.value": "no PII here",
             }
         )
-        
+
         safe_attrs = attrs.to_dict()
-        
+
         # PII should be redacted
         assert "123-45-6789" not in str(safe_attrs)
         assert "john@example.com" not in str(safe_attrs)
         assert "4532-1234-5678-9010" not in str(safe_attrs)
-        
+
         # Non-PII should be preserved
         assert safe_attrs["safe.value"] == "no PII here"
 
     def test_set_span_attributes_with_redaction(self):
         """Test set_span_attributes utility redacts PII."""
         from proxy.telemetry import set_span_attributes
-        
+
         mock_span = Mock()
-        
+
         attributes = {
             "agent_id": "user-123-45-6789",
             "email": "admin@example.com",
             "card_last_4": "9010 (full: 4532-1234-5678-9010)",
         }
-        
+
         set_span_attributes(mock_span, attributes, redact=True)
-        
+
         # Check that set_attribute was called with redacted values
         calls = mock_span.set_attribute.call_args_list
-        
+
         # Extract all values that were set
         set_values = [str(call[0][1]) for call in calls]
-        
+
         # PII should not appear in any set value
         for value in set_values:
             assert "123-45-6789" not in value
@@ -405,13 +400,13 @@ class TestSeededPIIScenarios:
                 "billing_email": "billing@example.com",
             },
         )
-        
+
         # Convert to DB format
         redacted_request = request.model_dump_redacted()
-        
+
         # Verify NO PII in output
         output_str = str(redacted_request)
-        
+
         # Check all PII from input is redacted
         assert "123-45-6789" not in output_str
         assert "987-65-4321" not in output_str
@@ -439,22 +434,22 @@ class TestSeededPIIScenarios:
             span_id="span_def",
             policy_sha="policy_123",
         )
-        
+
         # Test DB export
         db_dict = record.to_db_dict()
         db_str = str(db_dict)
-        
+
         assert "111-22-3333" not in db_str
         assert "222-33-4444" not in db_str
         assert "5425-2334-3010-9903" not in db_str
         assert "agent@example.com" not in db_str
         assert "customer@company.com" not in db_str
         assert "rule@test.com" not in db_str
-        
+
         # Test OTEL export
         span_attrs = record.to_span_attributes()
         span_str = str(span_attrs)
-        
+
         assert "111-22-3333" not in span_str
         assert "222-33-4444" not in span_str
         assert "5425-2334-3010-9903" not in span_str
@@ -468,7 +463,7 @@ class TestSeededPIIScenarios:
         """Test all combinations of SSN and email formats are redacted."""
         text = f"User {ssn} with email {email}"
         result = redact_pii(text)
-        
+
         assert ssn not in result
         assert email not in result
         assert SSN_MASK in result
@@ -479,7 +474,7 @@ class TestSeededPIIScenarios:
         """Test all credit card formats are redacted."""
         text = f"Payment processed with {cc}"
         result = redact_pii(text)
-        
+
         assert cc not in result
         assert CC_MASK in result
 

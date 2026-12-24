@@ -168,7 +168,7 @@ class TestAdapterInit:
             import models.llama_guard.adapter as adapter_module
 
             reload(adapter_module)
-            adapter = adapter_module.LlamaGuardAdapter()
+            adapter_module.LlamaGuardAdapter()
             # Note: fail_safe_deny will be set from the reloaded FAIL_SAFE_DENY
 
     def test_init_fail_safe_deny_explicit(self):
@@ -424,7 +424,7 @@ class TestOTELTracing:
             patch("models.llama_guard.adapter.tracer", mock_tracer),
         ):
 
-            risk_score = adapter.score_text("test input")
+            adapter.score_text("test input")
 
             # Check that attributes were set
             calls = [call[0] for call in mock_span.set_attribute.call_args_list]

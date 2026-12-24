@@ -151,7 +151,7 @@ class PolicyManager:
         self._current_rego_files = {}
         self._current_dsl_files = {}
         self._policy_history = []  # For rollback
-        
+
         # Signature verification
         self._public_key = self._load_public_key() if enable_signature_verification else None
         self._signature_verified = False
@@ -169,7 +169,7 @@ class PolicyManager:
 
     def _load_public_key(self) -> Optional[Ed25519PublicKey]:
         """Load Ed25519 public key from environment.
-        
+
         Returns:
             Ed25519PublicKey instance or None if disabled
         """
@@ -180,25 +180,27 @@ class PolicyManager:
                 "This is acceptable for development but should be enabled in production."
             )
             return None
-            
+
         try:
             public_key_bytes = base64.b64decode(public_key_b64)
             if len(public_key_bytes) != 32:
-                raise ValueError(f"Invalid public key length: {len(public_key_bytes)} (expected 32)")
-            
+                raise ValueError(
+                    f"Invalid public key length: {len(public_key_bytes)} (expected 32)"
+                )
+
             public_key = Ed25519PublicKey.from_public_bytes(public_key_bytes)
             logger.info("Loaded Ed25519 public key for signature verification")
             return public_key
         except Exception as e:
             logger.error(f"Failed to load public key: {e}")
             return None
-    
+
     def _verify_signature(self, bundle_hash: str) -> bool:
         """Verify policy bundle signature.
-        
+
         Args:
             bundle_hash: Hex-encoded SHA256 hash of policy bundle
-            
+
         Returns:
             True if signature is valid or verification disabled, False otherwise
         """
@@ -206,36 +208,32 @@ class PolicyManager:
         if not self.enable_signature_verification or not self._public_key:
             logger.debug("Signature verification disabled")
             return True
-        
+
         try:
             # Load signature metadata
             if not self.signature_path.exists():
                 logger.error(f"Signature file not found: {self.signature_path}")
                 self._emit_signature_alert(
-                    bundle_hash,
-                    "missing_signature",
-                    "Signature file not found"
+                    bundle_hash, "missing_signature", "Signature file not found"
                 )
                 return False
-            
+
             with open(self.signature_path, "r") as f:
                 sig_metadata = json.load(f)
-            
+
             # Extract signature components
             stored_hash = sig_metadata.get("bundle_hash", "").replace("sha256:", "")
             signature_b64 = sig_metadata.get("signature")
             algorithm = sig_metadata.get("algorithm")
-            
+
             # Validate metadata
             if algorithm != "Ed25519":
                 logger.error(f"Unsupported signature algorithm: {algorithm}")
                 self._emit_signature_alert(
-                    bundle_hash,
-                    "unsupported_algorithm",
-                    f"Algorithm {algorithm} not supported"
+                    bundle_hash, "unsupported_algorithm", f"Algorithm {algorithm} not supported"
                 )
                 return False
-            
+
             # Check hash match
             if stored_hash != bundle_hash:
                 logger.error(
@@ -245,14 +243,14 @@ class PolicyManager:
                 self._emit_signature_alert(
                     bundle_hash,
                     "hash_mismatch",
-                    f"Expected {stored_hash[:16]}, got {bundle_hash[:16]}"
+                    f"Expected {stored_hash[:16]}, got {bundle_hash[:16]}",
                 )
                 return False
-            
+
             # Verify signature
             signature_bytes = base64.b64decode(signature_b64)
             hash_bytes = bytes.fromhex(bundle_hash)
-            
+
             try:
                 self._public_key.verify(signature_bytes, hash_bytes)
                 logger.info(f"✓ Policy bundle signature verified: {bundle_hash[:16]}...")
@@ -260,24 +258,18 @@ class PolicyManager:
             except InvalidSignature:
                 logger.error(f"Invalid signature for bundle {bundle_hash[:16]}...")
                 self._emit_signature_alert(
-                    bundle_hash,
-                    "invalid_signature",
-                    "Ed25519 signature verification failed"
+                    bundle_hash, "invalid_signature", "Ed25519 signature verification failed"
                 )
                 return False
-                
+
         except Exception as e:
             logger.error(f"Signature verification error: {e}", exc_info=True)
-            self._emit_signature_alert(
-                bundle_hash,
-                "verification_error",
-                str(e)
-            )
+            self._emit_signature_alert(bundle_hash, "verification_error", str(e))
             return False
-    
+
     def _emit_signature_alert(self, bundle_hash: str, error_type: str, details: str):
         """Emit Slack alert for signature verification failure.
-        
+
         Args:
             bundle_hash: Bundle hash that failed verification
             error_type: Type of error (missing_signature, invalid_signature, etc.)
@@ -286,12 +278,12 @@ class PolicyManager:
         try:
             # Import here to avoid circular dependency
             from proxy.slack_alerter import SlackAlerter
-            
+
             alerter = SlackAlerter()
             if alerter.enabled:
                 # Create a custom alert message for signature failures
                 import httpx
-                
+
                 message = {
                     "text": "🔒 *Policy Signature Verification Failed*",
                     "blocks": [
@@ -306,7 +298,10 @@ class PolicyManager:
                             "type": "section",
                             "fields": [
                                 {"type": "mrkdwn", "text": f"*Error Type:*\n`{error_type}`"},
-                                {"type": "mrkdwn", "text": f"*Bundle Hash:*\n`{bundle_hash[:32]}...`"},
+                                {
+                                    "type": "mrkdwn",
+                                    "text": f"*Bundle Hash:*\n`{bundle_hash[:32]}...`",
+                                },
                             ],
                         },
                         {
@@ -318,23 +313,23 @@ class PolicyManager:
                         },
                     ],
                 }
-                
+
                 # Send via webhook in background
                 def send():
                     try:
                         response = httpx.post(alerter.webhook_url, json=message, timeout=5.0)
                         response.raise_for_status()
-                        logger.info(f"Signature verification alert sent to Slack")
+                        logger.info("Signature verification alert sent to Slack")
                     except Exception as e:
                         logger.warning(f"Failed to send signature alert to Slack: {e}")
-                
+
                 threading.Thread(target=send, daemon=True).start()
             else:
                 logger.debug("Slack alerting disabled, skipping signature alert")
-                
+
         except Exception as e:
             logger.warning(f"Failed to emit signature alert: {e}")
-    
+
     def _start_watcher(self):
         """Start file watcher for policy directories."""
         try:
@@ -392,12 +387,12 @@ class PolicyManager:
 
                 # Compute bundle hash
                 bundle_hash = self._compute_bundle_hash(rego_files, dsl_files)
-                
+
                 # Verify signature
                 if not self._verify_signature(bundle_hash):
                     error_msg = f"Policy bundle signature verification failed for hash {bundle_hash[:16]}..."
                     logger.error(error_msg)
-                    
+
                     # Audit log failure
                     self.audit_log.log_reload(
                         who=who,
@@ -406,7 +401,7 @@ class PolicyManager:
                         success=False,
                         error="signature_verification_failed",
                     )
-                    
+
                     return {
                         "success": False,
                         "changed": False,

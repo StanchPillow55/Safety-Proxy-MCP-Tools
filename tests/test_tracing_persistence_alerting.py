@@ -411,7 +411,7 @@ class TestOTELIntegration:
             mock_alerter.return_value = mock_alerter_instance
 
             # Evaluate request
-            result = evaluate_request(payload)
+            evaluate_request(payload)
 
             # Verify span attributes were set
             span_attrs = {}

@@ -6,7 +6,7 @@ Handles environment variables, YAML configs, and application settings.
 import logging
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, Optional, Set
 
 import yaml
 
@@ -29,9 +29,7 @@ class LimitsConfig:
         self.rate_limit_burst = int(os.getenv("RATE_LIMIT_BURST", "20"))  # Burst allowance
 
         # Tool allowlist configuration
-        self.allowlist_path = os.getenv(
-            "AGENT_ALLOWLIST_PATH", "config/agent_allowlists.yaml"
-        )
+        self.allowlist_path = os.getenv("AGENT_ALLOWLIST_PATH", "config/agent_allowlists.yaml")
         self.allowlist_enabled = os.getenv("ALLOWLIST_ENABLED", "true").lower() == "true"
 
         # Cache for loaded allowlists
@@ -110,9 +108,7 @@ class LimitsConfig:
 
                 if agent_id and tools:
                     self._allowlists[agent_id] = set(tools)
-                    logger.info(
-                        f"Loaded allowlist for {agent_id}: {len(tools)} tools allowed"
-                    )
+                    logger.info(f"Loaded allowlist for {agent_id}: {len(tools)} tools allowed")
 
             if not self._allowlists:
                 logger.error(

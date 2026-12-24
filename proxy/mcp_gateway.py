@@ -88,6 +88,7 @@ class SafetyProxyGateway:
         # Ensure database tables exist if running embedded
         try:
             from proxy.db import init_db
+
             init_db()
         except Exception as e:
             logger.debug(f"DB init non-critical error: {e}")
@@ -156,7 +157,9 @@ class SafetyProxyGateway:
 
             try:
                 async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-                    resp = await client.post(f"{self.proxy_url}/mcp/call", json=payload, headers=headers)
+                    resp = await client.post(
+                        f"{self.proxy_url}/mcp/call", json=payload, headers=headers
+                    )
                     if resp.status_code == 401:
                         return {
                             "allow": False,
@@ -292,7 +295,9 @@ class SafetyProxyGateway:
                 self._upstream_session.call_tool(name=tool_name, arguments=arguments),
                 timeout=self.timeout_s,
             )
-            logger.info(f"[AUDIT SUCCESS] tool={tool_name} trace_id={trace_id} upstream execution complete")
+            logger.info(
+                f"[AUDIT SUCCESS] tool={tool_name} trace_id={trace_id} upstream execution complete"
+            )
             return upstream_result
         except asyncio.TimeoutError:
             logger.error(f"[AUDIT TIMEOUT] tool={tool_name} trace_id={trace_id} upstream timed out")
@@ -306,7 +311,9 @@ class SafetyProxyGateway:
                 ],
             )
         except Exception as e:
-            logger.error(f"[AUDIT ERROR] tool={tool_name} trace_id={trace_id} upstream exception: {e}")
+            logger.error(
+                f"[AUDIT ERROR] tool={tool_name} trace_id={trace_id} upstream exception: {e}"
+            )
             return types.CallToolResult(
                 is_error=True,
                 content=[
@@ -365,6 +372,7 @@ def load_config_file(config_path: str) -> Dict[str, Any]:
     with open(path, "r", encoding="utf-8") as f:
         if path.suffix in [".yaml", ".yml"]:
             import yaml
+
             return yaml.safe_load(f)
         return json.load(f)
 
@@ -433,6 +441,7 @@ def main():
         parser.error("Either --upstream-cmd or a config file with 'upstream_cmd' is required.")
 
     import shlex
+
     if isinstance(upstream_args, str):
         if upstream_args.strip().startswith("["):
             try:

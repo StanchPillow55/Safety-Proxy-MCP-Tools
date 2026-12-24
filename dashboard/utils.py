@@ -114,7 +114,7 @@ def get_quick_stats() -> Optional[Dict[str, Any]]:
         result = session.execute(
             text(
                 """
-            SELECT 
+            SELECT
                 COUNT(*) as total,
                 SUM(CASE WHEN allow THEN 1 ELSE 0 END) as allows,
                 AVG(latency_ms) as avg_latency_ms
@@ -156,7 +156,7 @@ def get_decisions(
         session = get_db_session()
 
         query = """
-            SELECT 
+            SELECT
                 id,
                 timestamp,
                 agent_id,
@@ -210,7 +210,7 @@ def get_rule_hit_counts(hours: int = 24) -> pd.DataFrame:
         result = session.execute(
             text(
                 """
-            SELECT 
+            SELECT
                 unnest(rules_hit) as rule,
                 COUNT(*) as count,
                 SUM(CASE WHEN allow THEN 0 ELSE 1 END) as denies
@@ -275,7 +275,7 @@ def search_by_trace_id(trace_id: str) -> List[Dict[str, Any]]:
         result = session.execute(
             text(
                 """
-            SELECT 
+            SELECT
                 id, timestamp, agent_id, tool, op, allow,
                 rules_hit, risk_score, latency_ms, trace_id, span_id
             FROM decisions

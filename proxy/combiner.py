@@ -88,10 +88,10 @@ class DecisionCombiner:
     """
 
     def __init__(
-        self, 
-        risk_threshold: float = RISK_THRESHOLD, 
+        self,
+        risk_threshold: float = RISK_THRESHOLD,
         allowlist_tools: Optional[set] = None,
-        enable_early_exit: bool = ENABLE_EARLY_EXIT
+        enable_early_exit: bool = ENABLE_EARLY_EXIT,
     ):
         """
         Initialize decision combiner.
@@ -174,13 +174,13 @@ class DecisionCombiner:
                 rules_hit.extend(dsl_rules)
 
                 logger.info(f"DSL denied request: rules={dsl_rules}")
-        
+
         # Early exit optimization: If OPA or DSL already denied with high confidence
         # and model evaluation was skipped (model_result is None), return immediately.
         # If model_result is already provided, include its evaluation in the result.
         if self.enable_early_exit and model_result is None and (opa_deny or dsl_deny):
             logger.info("Early exit: Policy already denied, skipping model evaluation")
-            
+
             # Return immediately without model scoring
             return CombinerResult(
                 allow=False,

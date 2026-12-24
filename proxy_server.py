@@ -30,14 +30,15 @@ def main():
         host = os.getenv("PROXY_HOST", "127.0.0.1")
         port = int(os.getenv("PROXY_PORT", "8000"))
         reload = os.getenv("PROXY_RELOAD", "false").lower() == "true"
-        
+
         # Worker configuration optimized for high throughput
         # Default: 2 * CPU cores + 1 (common formula for I/O-bound apps)
         import multiprocessing
+
         cpu_count = multiprocessing.cpu_count()
         default_workers = (2 * cpu_count) + 1
         workers = int(os.getenv("PROXY_WORKERS", str(default_workers)))
-        
+
         # Limit worker processes
         limit_max_requests = int(os.getenv("PROXY_MAX_REQUESTS", "10000"))
         limit_max_requests_jitter = int(os.getenv("PROXY_MAX_REQUESTS_JITTER", "1000"))

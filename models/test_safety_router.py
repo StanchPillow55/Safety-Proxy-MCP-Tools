@@ -401,7 +401,7 @@ class TestIntegration:
         assert result["risk"] == 0.8  # Max of 0.8 and 0.6
         assert len(result["components"]) == 2
         assert result["rationale"] == "max"
-        assert result["fallback_used"] == False
+        assert result["fallback_used"] is False
 
     def test_full_flow_args_payload(self, mock_adapters, router):
         """Test full flow with args payload."""

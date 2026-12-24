@@ -144,7 +144,7 @@ class TestExportFunctions:
         )
 
         output_file = tmp_path / "test_export.csv"
-        result = utils.export_to_csv(df, str(output_file))
+        utils.export_to_csv(df, str(output_file))
 
         assert output_file.exists()
 
@@ -164,7 +164,7 @@ class TestExportFunctions:
         )
 
         output_file = tmp_path / "test_export.json"
-        result = utils.export_to_json(df, str(output_file))
+        utils.export_to_json(df, str(output_file))
 
         assert output_file.exists()
 
@@ -179,7 +179,7 @@ class TestExportFunctions:
         df = pd.DataFrame()
 
         output_file = tmp_path / "empty_export.csv"
-        result = utils.export_to_csv(df, str(output_file))
+        utils.export_to_csv(df, str(output_file))
 
         assert output_file.exists()
 

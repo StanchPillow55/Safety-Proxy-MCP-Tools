@@ -20,16 +20,16 @@ SLO Targets:
 import logging
 import os
 import time
-from typing import Dict, Optional
+from typing import Optional
 
 from prometheus_client import (
+    CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
     Gauge,
     Histogram,
     Info,
     generate_latest,
-    CONTENT_TYPE_LATEST,
 )
 
 logger = logging.getLogger(__name__)
@@ -354,15 +354,17 @@ def track_policy_hit(policy_type: str, rule_name: str, result: str):
         result: Rule result (allow, deny)
     """
     try:
-        policy_hits_total.labels(
-            policy_type=policy_type, rule_name=rule_name, result=result
-        ).inc()
+        policy_hits_total.labels(policy_type=policy_type, rule_name=rule_name, result=result).inc()
     except Exception as e:
         logger.error(f"Failed to track policy hit: {e}")
 
 
 def track_model_inference(
-    model_name: str, status: str, latency_seconds: float, score_value: Optional[float] = None, category: Optional[str] = None
+    model_name: str,
+    status: str,
+    latency_seconds: float,
+    score_value: Optional[float] = None,
+    category: Optional[str] = None,
 ):
     """Track model inference metrics.
 
@@ -374,9 +376,7 @@ def track_model_inference(
         category: Risk category, if available
     """
     try:
-        model_latency_seconds.labels(model_name=model_name, status=status).observe(
-            latency_seconds
-        )
+        model_latency_seconds.labels(model_name=model_name, status=status).observe(latency_seconds)
 
         if score_value is not None:
             cat = category or "unknown"
@@ -498,7 +498,13 @@ class RequestTracker:
         return False
 
     def set_metadata(
-        self, status: str, decision: str, agent_id: str, tool: str, operation: str, risk_score_value: float
+        self,
+        status: str,
+        decision: str,
+        agent_id: str,
+        tool: str,
+        operation: str,
+        risk_score_value: float,
     ):
         """Set request metadata for tracking."""
         self.status = status
@@ -543,7 +549,7 @@ def track_usage(
     model_name: Optional[str] = None,
 ):
     """Track usage metrics for billing.
-    
+
     Args:
         tenant_id: Tenant identifier
         agent_id: Agent identifier
@@ -557,33 +563,31 @@ def track_usage(
     """
     try:
         # Track request
-        usage_requests_total.labels(
-            tenant_id=tenant_id, agent_id=agent_id, decision=decision
-        ).inc()
-        
+        usage_requests_total.labels(tenant_id=tenant_id, agent_id=agent_id, decision=decision).inc()
+
         # Track bytes
-        usage_bytes_total.labels(
-            tenant_id=tenant_id, agent_id=agent_id, direction="in"
-        ).inc(bytes_in)
-        usage_bytes_total.labels(
-            tenant_id=tenant_id, agent_id=agent_id, direction="out"
-        ).inc(bytes_out)
-        
+        usage_bytes_total.labels(tenant_id=tenant_id, agent_id=agent_id, direction="in").inc(
+            bytes_in
+        )
+        usage_bytes_total.labels(tenant_id=tenant_id, agent_id=agent_id, direction="out").inc(
+            bytes_out
+        )
+
         # Track policy evaluations
-        usage_policy_evaluations_total.labels(
-            tenant_id=tenant_id, agent_id=agent_id
-        ).inc(policy_evaluations)
-        
+        usage_policy_evaluations_total.labels(tenant_id=tenant_id, agent_id=agent_id).inc(
+            policy_evaluations
+        )
+
         # Track model inferences
         if model_inferences > 0 and model_name:
             usage_model_inferences_total.labels(
                 tenant_id=tenant_id, agent_id=agent_id, model_name=model_name
             ).inc(model_inferences)
-        
+
         # Track latency
-        usage_latency_seconds_total.labels(
-            tenant_id=tenant_id, agent_id=agent_id
-        ).inc(latency_seconds)
-        
+        usage_latency_seconds_total.labels(tenant_id=tenant_id, agent_id=agent_id).inc(
+            latency_seconds
+        )
+
     except Exception as e:
         logger.error(f"Failed to track usage metrics: {e}")

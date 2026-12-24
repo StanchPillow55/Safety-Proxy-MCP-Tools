@@ -14,20 +14,22 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+
 def test_metrics_import():
     """Test that metrics module can be imported."""
     try:
         from proxy.metrics import (
-            init_metrics,
-            get_metrics,
-            get_content_type,
-            track_request,
-            track_policy_evaluation,
-            track_model_inference,
-            track_error,
-            update_policy_bundle_info,
             RequestTracker,
+            get_content_type,
+            get_metrics,
+            init_metrics,
+            track_error,
+            track_model_inference,
+            track_policy_evaluation,
+            track_request,
+            update_policy_bundle_info,
         )
+
         print("✓ Metrics module imported successfully")
         return True
     except ImportError as e:
@@ -39,6 +41,7 @@ def test_metrics_initialization():
     """Test that metrics can be initialized."""
     try:
         from proxy.metrics import init_metrics
+
         init_metrics()
         print("✓ Metrics initialized successfully")
         return True
@@ -50,14 +53,15 @@ def test_metrics_initialization():
 def test_metrics_collection():
     """Test that metrics can be collected."""
     try:
-        from proxy.metrics import get_metrics, get_content_type
+        from proxy.metrics import get_content_type, get_metrics
+
         metrics = get_metrics()
         content_type = get_content_type()
-        
+
         assert isinstance(metrics, bytes), "Metrics should be bytes"
         assert len(metrics) > 0, "Metrics should not be empty"
         assert "text/plain" in content_type, f"Unexpected content type: {content_type}"
-        
+
         print(f"✓ Metrics collected successfully ({len(metrics)} bytes)")
         return True
     except Exception as e:
@@ -69,8 +73,9 @@ def test_metrics_content():
     """Test that metrics contain expected metric names."""
     try:
         from proxy.metrics import get_metrics
-        metrics = get_metrics().decode('utf-8')
-        
+
+        metrics = get_metrics().decode("utf-8")
+
         expected_metrics = [
             "safety_proxy_requests_total",
             "safety_proxy_request_duration_seconds",
@@ -86,16 +91,16 @@ def test_metrics_content():
             "safety_proxy_info",
             "safety_proxy_policy_bundle",
         ]
-        
+
         missing_metrics = []
         for metric in expected_metrics:
             if metric not in metrics:
                 missing_metrics.append(metric)
-        
+
         if missing_metrics:
             print(f"✗ Missing metrics: {', '.join(missing_metrics)}")
             return False
-        
+
         print(f"✓ All expected metrics present ({len(expected_metrics)} metrics)")
         return True
     except Exception as e:
@@ -106,8 +111,8 @@ def test_metrics_content():
 def test_track_request():
     """Test that request tracking works."""
     try:
-        from proxy.metrics import track_request, get_metrics
-        
+        from proxy.metrics import get_metrics, track_request
+
         # Track a sample request
         track_request(
             status="2xx",
@@ -118,11 +123,11 @@ def test_track_request():
             latency_seconds=0.1,
             risk_score_value=0.2,
         )
-        
+
         # Verify metric was recorded
-        metrics = get_metrics().decode('utf-8')
-        assert 'safety_proxy_requests_total{' in metrics
-        
+        metrics = get_metrics().decode("utf-8")
+        assert "safety_proxy_requests_total{" in metrics
+
         print("✓ Request tracking works")
         return True
     except Exception as e:
@@ -134,21 +139,21 @@ def test_track_policy():
     """Test that policy tracking works."""
     try:
         from proxy.metrics import track_policy_evaluation, track_policy_hit
-        
+
         # Track policy evaluation
         track_policy_evaluation(
             policy_type="opa",
             result="allow",
             latency_seconds=0.01,
         )
-        
+
         # Track policy hit
         track_policy_hit(
             policy_type="opa",
             rule_name="test_rule",
             result="allow",
         )
-        
+
         print("✓ Policy tracking works")
         return True
     except Exception as e:
@@ -159,8 +164,8 @@ def test_track_policy():
 def test_track_model():
     """Test that model tracking works."""
     try:
-        from proxy.metrics import track_model_inference, track_model_error
-        
+        from proxy.metrics import track_model_error, track_model_inference
+
         # Track model inference
         track_model_inference(
             model_name="llama_guard",
@@ -169,13 +174,13 @@ def test_track_model():
             score_value=0.3,
             category="safe",
         )
-        
+
         # Track model error
         track_model_error(
             model_name="llama_guard",
             error_type="timeout",
         )
-        
+
         print("✓ Model tracking works")
         return True
     except Exception as e:
@@ -187,7 +192,7 @@ def test_request_tracker_context():
     """Test that RequestTracker context manager works."""
     try:
         from proxy.metrics import RequestTracker
-        
+
         with RequestTracker() as tracker:
             tracker.set_metadata(
                 status="2xx",
@@ -197,7 +202,7 @@ def test_request_tracker_context():
                 operation="test_op",
                 risk_score_value=0.1,
             )
-        
+
         print("✓ RequestTracker context manager works")
         return True
     except Exception as e:
@@ -208,19 +213,20 @@ def test_request_tracker_context():
 def test_info_metrics():
     """Test that info metrics work."""
     try:
-        from proxy.metrics import update_policy_bundle_info, get_metrics
         from datetime import datetime
-        
+
+        from proxy.metrics import get_metrics, update_policy_bundle_info
+
         # Update policy bundle info
         update_policy_bundle_info(
             bundle_sha256="abcd1234",
             loaded_at=datetime.utcnow().isoformat(),
         )
-        
+
         # Verify metric was recorded
-        metrics = get_metrics().decode('utf-8')
-        assert 'safety_proxy_policy_bundle_info' in metrics
-        
+        metrics = get_metrics().decode("utf-8")
+        assert "safety_proxy_policy_bundle_info" in metrics
+
         print("✓ Info metrics work")
         return True
     except Exception as e:
@@ -234,7 +240,7 @@ def main():
     print("Testing Prometheus Metrics Implementation")
     print("=" * 70)
     print()
-    
+
     tests = [
         ("Import", test_metrics_import),
         ("Initialization", test_metrics_initialization),
@@ -246,10 +252,10 @@ def main():
         ("RequestTracker", test_request_tracker_context),
         ("Info Metrics", test_info_metrics),
     ]
-    
+
     passed = 0
     failed = 0
-    
+
     for name, test_func in tests:
         print(f"\n{name}:")
         try:
@@ -260,12 +266,12 @@ def main():
         except Exception as e:
             print(f"✗ Test crashed: {e}")
             failed += 1
-    
+
     print()
     print("=" * 70)
     print(f"Results: {passed} passed, {failed} failed")
     print("=" * 70)
-    
+
     if failed > 0:
         sys.exit(1)
     else:

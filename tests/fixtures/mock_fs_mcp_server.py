@@ -6,7 +6,6 @@ Used as the upstream MCP server in integration tests.
 
 import asyncio
 import os
-import sys
 from typing import List
 
 from mcp.server.mcpserver import MCPServer

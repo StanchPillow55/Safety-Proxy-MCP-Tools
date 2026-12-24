@@ -10,19 +10,16 @@ Tests cover:
 """
 
 import pytest
-import time
-from datetime import datetime
-from unittest.mock import Mock, patch, MagicMock
 
 from proxy.tenancy import (
     TenantConfig,
-    TenantManager,
     TenantContext,
+    TenantManager,
     get_current_tenant,
-    set_current_tenant,
-    require_tenant,
-    get_tenant_rate_limit_key,
     get_tenant_quota_key,
+    get_tenant_rate_limit_key,
+    require_tenant,
+    set_current_tenant,
 )
 
 
@@ -158,7 +155,8 @@ class TestTenantManager:
 
         # Create test config
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -178,7 +176,8 @@ tenants:
     api_keys:
       - key-b-1
     rate_limit_rpm: 100
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -204,12 +203,14 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     api_keys: []
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -225,7 +226,8 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -235,7 +237,8 @@ tenants:
     name: Tenant B
     api_keys:
       - test-api-key-b
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -268,14 +271,16 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     enabled: false
     api_keys:
       - key-a
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -290,7 +295,8 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -300,7 +306,8 @@ tenants:
     name: Tenant B
     enabled: false
     api_keys: []
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -318,14 +325,16 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     api_keys: []
     allowed_tools:
       - read_file
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
         tenant = manager.get_tenant_by_id("tenant-a")
@@ -403,7 +412,8 @@ class TestTenantIsolation:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -413,7 +423,8 @@ tenants:
     name: Tenant B
     api_keys:
       - key-b
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -432,7 +443,8 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -444,7 +456,8 @@ tenants:
     api_keys: []
     allowed_tools:
       - write_file
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -595,18 +608,21 @@ class TestTenantConfiguration:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     api_keys: []
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
         assert len(manager.tenants) == 1
 
         # Update config
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -614,7 +630,8 @@ tenants:
   - tenant_id: tenant-b
     name: Tenant B
     api_keys: []
-""")
+"""
+        )
 
         manager.reload_tenants()
         assert len(manager.tenants) == 2
@@ -629,7 +646,8 @@ class TestIntegrationScenarios:
 
         # Setup tenants
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: acme-corp
     name: ACME Corporation
@@ -649,7 +667,8 @@ tenants:
     allowed_tools:
       - read_file
     contact_email: admin@contoso.com
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 

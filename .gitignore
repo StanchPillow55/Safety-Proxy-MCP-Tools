@@ -37,3 +37,15 @@ models/*.pt
 # Databases
 *.db
 *.sqlite
+*.db-shm
+*.db-wal
+
+# Secrets
+.env.*
+!.env.example
+!.env.performance
+private_keys.json
+credentials.json
+service-account.json
+*.key
+*.pem

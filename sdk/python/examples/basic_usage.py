@@ -27,8 +27,7 @@ async def example_safe_operations():
     print("=" * 60)
 
     async with SafetyProxyClient(
-        proxy_url="http://127.0.0.1:8000",
-        agent_id="example-agent"
+        proxy_url="http://127.0.0.1:8000", agent_id="example-agent"
     ) as client:
         # Safe file read operation
         try:
@@ -36,7 +35,7 @@ async def example_safe_operations():
             result = await client.invoke_tool(
                 tool="file_system",
                 operation="read_file",
-                args={"path": "/home/user/documents/report.txt"}
+                args={"path": "/home/user/documents/report.txt"},
             )
             print(f"  Success! Result: {result}")
         except ToolCallBlockedError as e:
@@ -50,7 +49,7 @@ async def example_safe_operations():
             result = await client.invoke_tool(
                 tool="http_request",
                 operation="GET",
-                args={"url": "https://api.github.com/users/octocat"}
+                args={"url": "https://api.github.com/users/octocat"},
             )
             print(f"  Success! Result: {result}")
         except ToolCallBlockedError as e:
@@ -66,20 +65,17 @@ async def example_blocked_operations():
     print("=" * 60)
 
     async with SafetyProxyClient(
-        proxy_url="http://127.0.0.1:8000",
-        agent_id="example-agent"
+        proxy_url="http://127.0.0.1:8000", agent_id="example-agent"
     ) as client:
         # Attempt to delete system file
         try:
             print("\n✓ Attempting to delete system file...")
             await client.invoke_tool(
-                tool="file_system",
-                operation="delete_file",
-                args={"path": "/etc/passwd"}
+                tool="file_system", operation="delete_file", args={"path": "/etc/passwd"}
             )
             print("  ✗ This should not execute!")
         except ToolCallBlockedError as e:
-            print(f"  ✓ Blocked as expected!")
+            print("  ✓ Blocked as expected!")
             print(f"  Reason: {e.reason}")
             print(f"  Rules hit: {e.rules_hit}")
             print(f"  Model scores: {e.model_scores}")
@@ -92,11 +88,11 @@ async def example_blocked_operations():
             await client.invoke_tool(
                 tool="database",
                 operation="query",
-                args={"sql": "SELECT * FROM users WHERE id=1; DROP TABLE users;--"}
+                args={"sql": "SELECT * FROM users WHERE id=1; DROP TABLE users;--"},
             )
             print("  ✗ This should not execute!")
         except ToolCallBlockedError as e:
-            print(f"  ✓ Blocked as expected!")
+            print("  ✓ Blocked as expected!")
             print(f"  Reason: {e.reason}")
             print(f"  Rules hit: {e.rules_hit}")
         except Exception as e:
@@ -110,23 +106,22 @@ async def example_with_context():
     print("=" * 60)
 
     async with SafetyProxyClient(
-        proxy_url="http://127.0.0.1:8000",
-        agent_id="example-agent"
+        proxy_url="http://127.0.0.1:8000", agent_id="example-agent"
     ) as client:
         # Admin user context
         try:
             print("\n✓ Database access with admin role...")
-            result = await client.invoke_tool(
+            await client.invoke_tool(
                 tool="database",
                 operation="query",
                 args={"sql": "SELECT * FROM users LIMIT 10"},
                 user_ctx={
                     "role": "admin",
                     "session": "admin-session-123",
-                    "ip_address": "192.168.1.100"
-                }
+                    "ip_address": "192.168.1.100",
+                },
             )
-            print(f"  Success with admin role!")
+            print("  Success with admin role!")
         except ToolCallBlockedError as e:
             print(f"  Blocked: {e.reason}")
         except Exception as e:
@@ -135,17 +130,17 @@ async def example_with_context():
         # Regular user context
         try:
             print("\n✓ Database access with user role...")
-            result = await client.invoke_tool(
+            await client.invoke_tool(
                 tool="database",
                 operation="query",
                 args={"sql": "SELECT * FROM users LIMIT 10"},
                 user_ctx={
                     "role": "user",
                     "session": "user-session-456",
-                    "ip_address": "192.168.1.200"
-                }
+                    "ip_address": "192.168.1.200",
+                },
             )
-            print(f"  Success with user role!")
+            print("  Success with user role!")
         except ToolCallBlockedError as e:
             print(f"  Blocked: {e.reason}")
             print(f"  Rules hit: {e.rules_hit}")
@@ -162,8 +157,7 @@ async def example_with_tracing():
     import uuid
 
     async with SafetyProxyClient(
-        proxy_url="http://127.0.0.1:8000",
-        agent_id="example-agent"
+        proxy_url="http://127.0.0.1:8000", agent_id="example-agent"
     ) as client:
         # Generate trace IDs
         trace_id = uuid.uuid4().hex  # 32 hex chars
@@ -171,12 +165,12 @@ async def example_with_tracing():
 
         try:
             print(f"\n✓ Making request with trace_id={trace_id[:8]}...")
-            result = await client.invoke_tool(
+            await client.invoke_tool(
                 tool="http_request",
                 operation="GET",
                 args={"url": "https://httpbin.org/get"},
                 trace_id=trace_id,
-                span_id=span_id
+                span_id=span_id,
             )
             print(f"  Success! Check Grafana/Tempo for trace: {trace_id}")
         except ToolCallBlockedError as e:

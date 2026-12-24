@@ -3,8 +3,8 @@ Type definitions for Safety-Proxy SDK.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, List
 from enum import Enum
+from typing import Any, Dict, List, Optional
 
 
 class Decision(str, Enum):

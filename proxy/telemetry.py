@@ -72,7 +72,7 @@ def init_otel(service_name: str = "safety-proxy"):
 
 def set_span_attributes(span: trace.Span, attributes: Dict[str, Any], redact: bool = True) -> None:
     """Set span attributes with optional PII redaction.
-    
+
     Args:
         span: OTEL span to set attributes on
         attributes: Dictionary of attributes to set
@@ -80,7 +80,7 @@ def set_span_attributes(span: trace.Span, attributes: Dict[str, Any], redact: bo
     """
     if redact:
         attributes = redact_any(attributes)
-    
+
     for key, value in attributes.items():
         # OTEL attributes must be primitive types
         if isinstance(value, (str, int, float, bool)):
@@ -95,7 +95,7 @@ def set_span_attributes(span: trace.Span, attributes: Dict[str, Any], redact: bo
 
 def get_current_span() -> trace.Span:
     """Get the current active span.
-    
+
     Returns:
         Current span or a non-recording span if no active span
     """
@@ -104,7 +104,7 @@ def get_current_span() -> trace.Span:
 
 def get_trace_context() -> Dict[str, str]:
     """Get current trace context (trace_id and span_id).
-    
+
     Returns:
         Dictionary with trace_id and span_id (hex strings)
     """

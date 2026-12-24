@@ -7,16 +7,17 @@ This module provides:
 - Dependency injection for FastAPI endpoints
 """
 
-import os
 import logging
-from typing import Optional, List, Dict, Any
-from functools import wraps
+import os
 from datetime import datetime, timedelta
+from functools import wraps
+from typing import Any, Dict, List, Optional
+
 import httpx
 import jwt
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
-from fastapi import HTTPException, Request, Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 

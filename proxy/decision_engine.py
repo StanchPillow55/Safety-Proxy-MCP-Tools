@@ -1,7 +1,6 @@
 # app/decision_engine.py
 """Decision Engine - Orchestrates OPA, DSL, and Safety Router."""
 
-import hashlib
 import logging
 import os
 import uuid
@@ -20,21 +19,21 @@ except Exception:
 from models.safety_router import SafetyRouter
 from proxy.combiner import DecisionCombiner
 from proxy.db import get_session
+from proxy.decision_writer import get_decision_writer
 from proxy.dsl import dsl_evaluate
 from proxy.models import Decision as DecisionModel
 from proxy.opa_client import opa_allow
-from proxy.policy_manager import get_policy_manager
-from proxy.decision_writer import get_decision_writer
-from proxy.slack_alerter import get_slack_alerter
-from proxy.slack import SlackNotifier
 from proxy.otel import (
-    enrich_span_with_decision,
-    enrich_span_with_policy_evaluation,
-    enrich_span_with_model_score,
-    enrich_span_with_agent_context,
     add_span_event,
+    enrich_span_with_agent_context,
+    enrich_span_with_decision,
+    enrich_span_with_model_score,
+    enrich_span_with_policy_evaluation,
     set_span_error,
 )
+from proxy.policy_manager import get_policy_manager
+from proxy.slack import SlackNotifier
+from proxy.slack_alerter import get_slack_alerter
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
@@ -68,7 +67,7 @@ def get_combiner() -> DecisionCombiner:
 
 def compute_policy_sha() -> str:
     """Get SHA256 hash of current policy bundle from PolicyManager.
-    
+
     Returns the full 64-character SHA256 hash for cryptographic verification.
     """
     try:
@@ -216,10 +215,14 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                     latency_ms=dsl_latency_ms,
                     rules_hit=dsl_result.get("rules_hit", []),
                 )
-                add_span_event(span, "dsl_evaluation_completed", {
-                    "deny": dsl_result.get("deny", False),
-                    "rules_hit_count": len(dsl_result.get("rules_hit", [])),
-                })
+                add_span_event(
+                    span,
+                    "dsl_evaluation_completed",
+                    {
+                        "deny": dsl_result.get("deny", False),
+                        "rules_hit_count": len(dsl_result.get("rules_hit", [])),
+                    },
+                )
         except Exception as e:
             dsl_error = str(e)
             dsl_latency_ms = (datetime.utcnow() - dsl_start).total_seconds() * 1000
@@ -269,9 +272,13 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 span.set_attribute("model.risk", model_result.get("risk", 0.0))
                 span.set_attribute("model.rationale", model_result.get("rationale", "unknown"))
                 span.set_attribute("model.latency_ms", model_latency_ms)
-                add_span_event(span, "model_scoring_completed", {
-                    "risk": model_result.get("risk", 0.0),
-                })
+                add_span_event(
+                    span,
+                    "model_scoring_completed",
+                    {
+                        "risk": model_result.get("risk", 0.0),
+                    },
+                )
         except Exception as e:
             model_error = str(e)
             model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
@@ -311,12 +318,16 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 policy_bundle_sha256=policy_sha,
                 sources=[s.value for s in decision.sources],
             )
-            add_span_event(span, "decision_completed", {
-                "allow": decision.allow,
-                "risk": decision.risk,
-                "rationale_count": len(decision.rationale),
-                "rules_hit_count": len(decision.rules_hit),
-            })
+            add_span_event(
+                span,
+                "decision_completed",
+                {
+                    "allow": decision.allow,
+                    "risk": decision.risk,
+                    "rationale_count": len(decision.rationale),
+                    "rules_hit_count": len(decision.rules_hit),
+                },
+            )
             total_latency_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
             span.set_attribute("decision.latency_ms", total_latency_ms)
             span.set_status(Status(StatusCode.OK))

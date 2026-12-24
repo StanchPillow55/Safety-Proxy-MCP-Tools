@@ -255,7 +255,7 @@ class TestImmutability:
             )
 
             # Call proxy
-            result = shim._call_proxy(envelope)
+            shim._call_proxy(envelope)
 
             # Verify args unchanged
             post_hash = compute_args_hash(tool_args)
@@ -367,7 +367,7 @@ class TestProxiedTool:
             pre_hash = compute_args_hash(tool_args)
 
             # Call wrapped tool
-            result = wrapped_tool(**tool_args)
+            wrapped_tool(**tool_args)
 
             # Verify args unchanged
             post_hash = compute_args_hash(tool_args)

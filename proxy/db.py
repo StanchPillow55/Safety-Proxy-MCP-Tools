@@ -22,6 +22,7 @@ if DATABASE_URL.startswith("sqlite"):
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
 
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -43,7 +44,6 @@ def get_database_url() -> str:
 def has_table(table_name: str) -> bool:
     """Return True if the given table exists in the configured database."""
     try:
-        engine, _ = _ensure_engine()
         from sqlalchemy import inspect
 
         inspector = inspect(engine)

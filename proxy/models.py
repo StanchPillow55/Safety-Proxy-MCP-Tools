@@ -11,7 +11,7 @@ class Decision(Base):
 
     Records every decision made by the safety proxy with full context
     for audit, analysis, and compliance purposes.
-    
+
     Multi-tenant support: tenant_id provides data partitioning.
     """
 
@@ -19,7 +19,9 @@ class Decision(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ts = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-    tenant_id = Column(String, nullable=False, default="default", index=True)  # Tenant for data partitioning
+    tenant_id = Column(
+        String, nullable=False, default="default", index=True
+    )  # Tenant for data partitioning
     agent_id = Column(String, nullable=True, index=True)
     tool = Column(String, nullable=True, index=True)
     op = Column(String, nullable=True)

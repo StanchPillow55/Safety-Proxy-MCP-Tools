@@ -68,21 +68,21 @@ class TestBodySizeLimit:
         """Test request with body size exceeding limit returns 413."""
         # Get the middleware and temporarily modify its config
         from proxy.middleware.limits import LimitsMiddleware
-        middleware = None
+
         for mw in app.user_middleware:
             if mw.cls == LimitsMiddleware:
-                middleware = mw
                 break
-        
+
         # Store original value
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_max = config.max_body_bytes
-        
+
         try:
             # Set very small limit
             config.max_body_bytes = 100
-            
+
             # Create large payload
             payload = {
                 "request_id": "test-2",
@@ -108,9 +108,10 @@ class TestBodySizeLimit:
     def test_body_size_check_uses_content_length(self, client):
         """Test body size check uses Content-Length header."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_max = config.max_body_bytes
-        
+
         try:
             # Set limit to 500 bytes
             config.max_body_bytes = 500
@@ -122,9 +123,7 @@ class TestBodySizeLimit:
             }
 
             # Fake a large Content-Length header
-            response = client.post(
-                "/mcp/call", json=payload, headers={"Content-Length": "10000"}
-            )
+            response = client.post("/mcp/call", json=payload, headers={"Content-Length": "10000"})
 
             assert response.status_code == 413
             data = response.json()
@@ -174,41 +173,40 @@ class TestRateLimiting:
     def test_rate_limit_blocks_excess_requests(self, client):
         """Test rate limiter blocks requests exceeding limit."""
         # Get middleware and manually set rate limit to block
-        from proxy.middleware.limits import LimitsMiddleware
         from proxy.config import get_limits_config
-        
+        from proxy.middleware.limits import LimitsMiddleware
+
         config = get_limits_config()
-        
+
         # Find the middleware instance
-        middleware_instance = None
         for mw in app.user_middleware:
             if mw.cls == LimitsMiddleware:
                 # Access the actual middleware instance (stored in options)
-                if hasattr(mw, 'kwargs'):
-                    middleware_instance = mw.kwargs.get('instance')
+                if hasattr(mw, "kwargs"):
+                    mw.kwargs.get("instance")
                 break
-        
+
         # Create a mock Redis that returns insufficient tokens
         mock_redis = Mock()
         mock_redis.ping.return_value = True
-        
+
         mock_pipeline = Mock()
         mock_pipeline.hmget.return_value = mock_pipeline
         mock_pipeline.expire.return_value = mock_pipeline
         # Return tokens < 1.0 to trigger rate limit
         mock_pipeline.execute.return_value = [["0.5", str(time.time())], True]
         mock_redis.pipeline.return_value = mock_pipeline
-        
+
         # Temporarily replace Redis client in middleware
         # We need to access the middleware through the app's middleware stack
         # For now, let's test the logic by manipulating the check directly
         original_rpm = config.rate_limit_rpm
         original_burst = config.rate_limit_burst
-        
+
         try:
             config.rate_limit_rpm = 10
             config.rate_limit_burst = 5
-            
+
             # Make multiple rapid requests to exhaust the bucket
             agent_id = "rate-test-agent"
             for i in range(25):  # More than burst capacity
@@ -222,7 +220,7 @@ class TestRateLimiting:
                     "input": {"path": "/test"},
                 }
                 response = client.post("/mcp/call", json=payload)
-                
+
                 # Eventually should get rate limited
                 if response.status_code == 429:
                     data = response.json()
@@ -231,7 +229,7 @@ class TestRateLimiting:
                     assert "limit" in data
                     assert "Retry-After" in response.headers
                     return  # Test passed
-            
+
             # If we never got rate limited, the test configuration may need adjustment
             # This is acceptable since rate limiting requires Redis to be running
             pytest.skip("Redis not available or rate limit not triggered")
@@ -382,8 +380,9 @@ agents:
     def test_agent_without_allowlist_allowed(self, client, tmp_path):
         """Test agent without specific allowlist uses default or allows all."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
-        
+
         # Create allowlist with only specific agents (no default)
         allowlist_file = tmp_path / "allowlist.yaml"
         allowlist_file.write_text(
@@ -394,11 +393,11 @@ agents:
       - read_file
 """
         )
-        
+
         # Save original state
         original_path = config.allowlist_path
         original_allowlists = config._allowlists
-        
+
         try:
             # Update config to use temp file
             config.allowlist_path = str(allowlist_file)
@@ -426,9 +425,10 @@ agents:
     def test_allowlist_disabled(self, client):
         """Test tool allowlists can be disabled."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_enabled = config.allowlist_enabled
-        
+
         try:
             # Disable allowlists
             config.allowlist_enabled = False
@@ -494,9 +494,10 @@ class TestCombinedLimits:
     def test_body_size_checked_before_rate_limit(self, client):
         """Test body size is checked before rate limiting."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_max = config.max_body_bytes
-        
+
         try:
             # Set very small body limit
             config.max_body_bytes = 100
@@ -543,7 +544,6 @@ class TestConfiguration:
 
     def test_limits_config_defaults(self):
         """Test LimitsConfig has sensible defaults."""
-        import os
 
         # Clear env vars
         for var in [
@@ -563,7 +563,6 @@ class TestConfiguration:
 
     def test_config_reload_allowlists(self, tmp_path):
         """Test allowlists can be reloaded without restart."""
-        import os
 
         allowlist_file = tmp_path / "allowlist.yaml"
         allowlist_file.write_text(

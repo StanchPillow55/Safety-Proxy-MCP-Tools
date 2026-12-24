@@ -7,20 +7,19 @@ Tests cover:
 - Malformed tokens and edge cases
 """
 
-import pytest
-import jwt
-import time
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, Mock, patch
+
+import jwt
+import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import patch, Mock, AsyncMock
 
 from proxy.main import app
 from proxy.middleware.auth import (
     User,
-    verify_token,
-    extract_roles,
-    get_current_user,
     auth_config,
+    extract_roles,
+    verify_token,
 )
 
 
@@ -107,7 +106,9 @@ class TestRoleExtraction:
 
     def test_extract_roles_keycloak_resource_access(self):
         """Test extracting roles from Keycloak resource_access format."""
-        payload = {"resource_access": {"my-client": {"roles": ["admin"]}, "other": {"roles": ["viewer"]}}}
+        payload = {
+            "resource_access": {"my-client": {"roles": ["admin"]}, "other": {"roles": ["viewer"]}}
+        }
         roles = extract_roles(payload)
         assert "admin" in roles
         assert "viewer" in roles
@@ -121,7 +122,11 @@ class TestRoleExtraction:
 
     def test_extract_roles_multiple_sources(self):
         """Test that roles from multiple sources are combined and deduplicated."""
-        payload = {"roles": ["admin"], "role": "viewer", "realm_access": {"roles": ["admin", "user"]}}
+        payload = {
+            "roles": ["admin"],
+            "role": "viewer",
+            "realm_access": {"roles": ["admin", "user"]},
+        }
         roles = extract_roles(payload)
         assert "admin" in roles
         assert "viewer" in roles
@@ -176,7 +181,10 @@ class TestAuthenticationEndpoints:
         """Test that admin endpoint returns 401 without authentication."""
         response = client.post(
             "/admin/policy/validate",
-            json={"policy_type": "dsl", "policy_content": "def evaluate(ctx, data): return {'deny': False}"},
+            json={
+                "policy_type": "dsl",
+                "policy_content": "def evaluate(ctx, data): return {'deny': False}",
+            },
         )
         assert response.status_code == 401
         assert "authentication required" in response.json()["detail"].lower()
@@ -185,7 +193,10 @@ class TestAuthenticationEndpoints:
         """Test that admin endpoint returns 401 with invalid token."""
         response = client.post(
             "/admin/policy/validate",
-            json={"policy_type": "dsl", "policy_content": "def evaluate(ctx, data): return {'deny': False}"},
+            json={
+                "policy_type": "dsl",
+                "policy_content": "def evaluate(ctx, data): return {'deny': False}",
+            },
             headers={"Authorization": "Bearer invalid-token-here"},
         )
         assert response.status_code == 401
@@ -195,7 +206,10 @@ class TestAuthenticationEndpoints:
         # Missing "Bearer " prefix
         response = client.post(
             "/admin/policy/validate",
-            json={"policy_type": "dsl", "policy_content": "def evaluate(ctx, data): return {'deny': False}"},
+            json={
+                "policy_type": "dsl",
+                "policy_content": "def evaluate(ctx, data): return {'deny': False}",
+            },
             headers={"Authorization": "sometoken"},
         )
         assert response.status_code == 401
@@ -204,11 +218,18 @@ class TestAuthenticationEndpoints:
     async def test_admin_endpoint_viewer_role_403(self, mock_verify, client, mock_auth_enabled):
         """Test that viewer role gets 403 on admin endpoint."""
         # Mock token verification to return viewer role
-        mock_verify.return_value = {"sub": "test-user", "email": "test@example.com", "roles": ["viewer"]}
+        mock_verify.return_value = {
+            "sub": "test-user",
+            "email": "test@example.com",
+            "roles": ["viewer"],
+        }
 
         response = client.post(
             "/admin/policy/validate",
-            json={"policy_type": "dsl", "policy_content": "def evaluate(ctx, data): return {'deny': False}"},
+            json={
+                "policy_type": "dsl",
+                "policy_content": "def evaluate(ctx, data): return {'deny': False}",
+            },
             headers={"Authorization": "Bearer valid-viewer-token"},
         )
         assert response.status_code == 403
@@ -218,11 +239,18 @@ class TestAuthenticationEndpoints:
     async def test_admin_endpoint_admin_role_success(self, mock_verify, client, mock_auth_enabled):
         """Test that admin role can access admin endpoint."""
         # Mock token verification to return admin role
-        mock_verify.return_value = {"sub": "test-user", "email": "admin@example.com", "roles": ["admin"]}
+        mock_verify.return_value = {
+            "sub": "test-user",
+            "email": "admin@example.com",
+            "roles": ["admin"],
+        }
 
         response = client.post(
             "/admin/policy/validate",
-            json={"policy_type": "dsl", "policy_content": "def evaluate(ctx, data): return {'deny': False}"},
+            json={
+                "policy_type": "dsl",
+                "policy_content": "def evaluate(ctx, data): return {'deny': False}",
+            },
             headers={"Authorization": "Bearer valid-admin-token"},
         )
         # May return 200 or 4xx depending on policy validation logic, but not 401/403
@@ -233,7 +261,10 @@ class TestAuthenticationEndpoints:
         """Test that admin endpoint works when auth is disabled."""
         response = client.post(
             "/admin/policy/validate",
-            json={"policy_type": "dsl", "policy_content": "def evaluate(ctx, data): return {'deny': False}"},
+            json={
+                "policy_type": "dsl",
+                "policy_content": "def evaluate(ctx, data): return {'deny': False}",
+            },
         )
         # Should succeed (or fail validation, but not 401/403)
         assert response.status_code != 401
@@ -311,7 +342,9 @@ class TestOIDCDiscovery:
         mock_response.raise_for_status = Mock()
 
         with patch("httpx.AsyncClient") as mock_client:
-            mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
+            mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+                return_value=mock_response
+            )
 
             config = await auth_config.discover_oidc_config()
 
@@ -338,7 +371,8 @@ class TestEndToEndAuthentication:
         """Test complete authentication flow with valid admin token."""
         # With auth disabled, should succeed
         response = client.post(
-            "/admin/policy/test", json={"sample_envelopes": [{"context": {"tool": "fs"}, "input": {}}]}
+            "/admin/policy/test",
+            json={"sample_envelopes": [{"context": {"tool": "fs"}, "input": {}}]},
         )
         assert response.status_code != 401
         assert response.status_code != 403
