@@ -185,7 +185,7 @@ for POD in $PODS; do
     
     # Check liveness probe
     echo -n "  Liveness probe: "
-    if kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/health > /dev/null 2>&1; then
+    if kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/healthz > /dev/null 2>&1; then
         echo -e "${GREEN}✓ PASS${NC}"
     else
         echo -e "${YELLOW}⚠ PENDING (may still be starting)${NC}"
@@ -193,7 +193,7 @@ for POD in $PODS; do
     
     # Check readiness probe
     echo -n "  Readiness probe: "
-    if kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/ready > /dev/null 2>&1; then
+    if kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/readyz > /dev/null 2>&1; then
         echo -e "${GREEN}✓ PASS${NC}"
     else
         echo -e "${YELLOW}⚠ PENDING (may still be starting)${NC}"
@@ -224,20 +224,20 @@ echo "Port-forward PID: ${PF_PID}"
 sleep 5
 
 # Test health endpoint
-echo -n "Testing /health endpoint: "
-if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
+echo -n "Testing /healthz endpoint: "
+if curl -sf http://localhost:8000/healthz > /dev/null 2>&1; then
     echo -e "${GREEN}✓ PASS${NC}"
-    HEALTH_RESPONSE=$(curl -s http://localhost:8000/health)
+    HEALTH_RESPONSE=$(curl -s http://localhost:8000/healthz)
     echo "  Response: ${HEALTH_RESPONSE}"
 else
     echo -e "${YELLOW}⚠ Cannot connect yet${NC}"
 fi
 
 # Test ready endpoint
-echo -n "Testing /ready endpoint: "
-if curl -sf http://localhost:8000/ready > /dev/null 2>&1; then
+echo -n "Testing /readyz endpoint: "
+if curl -sf http://localhost:8000/readyz > /dev/null 2>&1; then
     echo -e "${GREEN}✓ PASS${NC}"
-    READY_RESPONSE=$(curl -s http://localhost:8000/ready)
+    READY_RESPONSE=$(curl -s http://localhost:8000/readyz)
     echo "  Response: ${READY_RESPONSE}"
 else
     echo -e "${YELLOW}⚠ Cannot connect yet${NC}"
@@ -267,8 +267,8 @@ echo "  Replicas: 2"
 echo "  Port-forward PID: ${PF_PID}"
 echo ""
 echo "Access the service:"
-echo "  Health: http://localhost:8000/health"
-echo "  Ready: http://localhost:8000/ready"
+echo "  Health: http://localhost:8000/healthz"
+echo "  Ready: http://localhost:8000/readyz"
 echo "  Metrics: http://localhost:8000/metrics"
 echo ""
 echo "Useful commands:"

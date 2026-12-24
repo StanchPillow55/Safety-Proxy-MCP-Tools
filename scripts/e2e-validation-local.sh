@@ -130,24 +130,24 @@ kubectl port-forward -n ${NAMESPACE} svc/${RELEASE_NAME}-safety-proxy 8000:8000 
 PF_PID=$!
 sleep 5
 
-# Test /health endpoint
-echo -n "Testing /health endpoint... "
-HEALTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health 2>/dev/null || echo "000")
+# Test /healthz endpoint
+echo -n "Testing /healthz endpoint... "
+HEALTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/healthz 2>/dev/null || echo "000")
 if [ "$HEALTH_CODE" = "200" ]; then
     check_test "HTTP 200"
-    HEALTH_RESPONSE=$(curl -s http://localhost:8000/health)
+    HEALTH_RESPONSE=$(curl -s http://localhost:8000/healthz)
     echo "  Response: ${HEALTH_RESPONSE}"
 else
     false
     check_test "HTTP ${HEALTH_CODE}"
 fi
 
-# Test /ready endpoint
-echo -n "Testing /ready endpoint... "
-READY_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/ready 2>/dev/null || echo "000")
+# Test /readyz endpoint
+echo -n "Testing /readyz endpoint... "
+READY_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/readyz 2>/dev/null || echo "000")
 if [ "$READY_CODE" = "200" ]; then
     check_test "HTTP 200"
-    READY_RESPONSE=$(curl -s http://localhost:8000/ready)
+    READY_RESPONSE=$(curl -s http://localhost:8000/readyz)
     echo "  Response: ${READY_RESPONSE}"
 else
     false

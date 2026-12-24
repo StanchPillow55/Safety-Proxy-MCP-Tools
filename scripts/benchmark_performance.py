@@ -116,7 +116,7 @@ class PerformanceBenchmark:
 
         try:
             async with session.post(
-                f"{self.proxy_url}/evaluate",
+                f"{self.proxy_url}/mcp/call",
                 json=payload,
                 timeout=aiohttp.ClientTimeout(total=5),
             ) as response:
@@ -171,7 +171,7 @@ class PerformanceBenchmark:
         # Check proxy health
         async with aiohttp.ClientSession() as session:
             try:
-                async with session.get(f"{self.proxy_url}/health") as response:
+                async with session.get(f"{self.proxy_url}/healthz") as response:
                     if response.status != 200:
                         print(f"❌ Proxy not healthy: {response.status}")
                         return {}

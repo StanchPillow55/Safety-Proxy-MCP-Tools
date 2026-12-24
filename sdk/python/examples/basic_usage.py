@@ -196,7 +196,7 @@ async def main():
     except Exception as e:
         print(f"\n✗ Fatal error: {e}")
         print("\nIs Safety-Proxy running? Check:")
-        print("  curl http://localhost:8000/health")
+        print("  curl http://localhost:8000/healthz")
         return 1
 
     print("\n" + "=" * 60)

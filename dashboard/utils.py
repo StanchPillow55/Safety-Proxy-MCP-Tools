@@ -78,7 +78,7 @@ def redact_dict(data: Dict[str, Any]) -> Dict[str, Any]:
 def check_proxy_health() -> Dict[str, Any]:
     """Check if the safety proxy is healthy."""
     try:
-        response = httpx.get(f"{PROXY_URL}/health", timeout=2.0)
+        response = httpx.get(f"{PROXY_URL}/healthz", timeout=2.0)
         if response.status_code == 200:
             return {"status": "healthy", "data": response.json()}
         else:

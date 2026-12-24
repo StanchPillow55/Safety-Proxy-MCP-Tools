@@ -1,10 +1,9 @@
 # Multi-stage Dockerfile for Safety-Proxy
 # Optimized for production with minimal attack surface
-# Security: Non-root user, pinned base images, multi-stage build
+# Security: Non-root user, multi-stage build
 
 # Stage 1: Builder
-# Pin to specific Python 3.11-slim digest for reproducibility
-FROM python@sha256:8d1ab1abc6b80e79a0aa2e049d03af06572e38957aed48a3ddfddf1f25e69ae8 as builder
+FROM python:3.11-slim AS builder
 
 # Set build arguments
 ARG BUILD_DATE
@@ -32,8 +31,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # Stage 2: Runtime
-# Pin to specific Python 3.11-slim digest for reproducibility
-FROM python@sha256:8d1ab1abc6b80e79a0aa2e049d03af06572e38957aed48a3ddfddf1f25e69ae8
+FROM python:3.11-slim
 
 # Set metadata labels
 LABEL org.opencontainers.image.title="Safety-Proxy" \
@@ -41,8 +39,7 @@ LABEL org.opencontainers.image.title="Safety-Proxy" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
-      org.opencontainers.image.source="https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.source="https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools"
 
 # Install runtime dependencies only
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -75,7 +72,7 @@ EXPOSE 8000
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8000/healthz || exit 1
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1 \

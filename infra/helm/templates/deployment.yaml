@@ -82,7 +82,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "safety-proxy.fullname" . }}-secrets
                   key: database-password
+            - name: DATABASE_URL
+              value: "postgresql://{{ .Values.env.DATABASE_USER }}:$(DATABASE_PASSWORD)@{{ .Values.env.DATABASE_HOST }}:{{ .Values.env.DATABASE_PORT }}/{{ .Values.env.DATABASE_NAME }}"
             {{- end }}
+            - name: REDIS_URL
+              value: "redis://{{ .Values.env.REDIS_HOST }}:{{ .Values.env.REDIS_PORT }}/{{ .Values.env.REDIS_DB }}"
             {{- if .Values.secrets.vaultToken }}
             - name: VAULT_TOKEN
               valueFrom:

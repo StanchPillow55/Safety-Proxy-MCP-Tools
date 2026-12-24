@@ -23,7 +23,7 @@ fi
 
 # Check if proxy is running
 echo "🔍 Checking proxy connectivity..."
-if curl -s http://localhost:8000/health &> /dev/null; then
+if curl -s http://localhost:8000/healthz &> /dev/null; then
     echo "✅ Proxy is running"
 else
     echo "⚠️  Proxy not accessible. Make sure it's running:"

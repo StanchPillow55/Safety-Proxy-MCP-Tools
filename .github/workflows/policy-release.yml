@@ -183,7 +183,7 @@ jobs:
           # Wait for server to start
           echo "⏳ Waiting for proxy server..."
           for i in {1..30}; do
-            if curl -s http://localhost:8000/health > /dev/null 2>&1; then
+            if curl -s http://localhost:8000/healthz > /dev/null 2>&1; then
               echo "✅ Proxy server is ready"
               break
             fi
@@ -191,7 +191,7 @@ jobs:
           done
           
           # Test health endpoint
-          curl -f http://localhost:8000/health || exit 1
+          curl -f http://localhost:8000/healthz || exit 1
           
           echo ""
           echo "🧪 Running policy tests via /admin/policy/test..."
