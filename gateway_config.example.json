@@ -6,7 +6,7 @@
     "--root",
     "./workspace"
   ],
-  "agent_id": "ide_agent",
+  "agent_id": "mcp_client",
   "workspace_root": "./workspace",
   "disallow_write": false,
   "disallow_delete": true,

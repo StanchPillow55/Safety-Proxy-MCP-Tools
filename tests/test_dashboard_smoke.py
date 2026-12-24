@@ -313,7 +313,7 @@ class TestProxyRequestBuilder:
         mock_response.json.return_value = {
             "allow": True,
             "trace_id": "test_trace",
-            "rationale": "Allowed",
+            "rationale": ["Allowed"],
         }
         mock_post.return_value = mock_response
 
@@ -332,6 +332,71 @@ class TestProxyRequestBuilder:
         assert request_json["context"]["op"] == "test_op"
         assert request_json["context"]["agent_id"] == "test_agent"
         assert request_json["input"] == {"key": "value"}
+
+
+class TestAgainstTheRealProxy:
+    """The dashboard's requests and queries, against the app and its database."""
+
+    @pytest.fixture
+    def proxy(self, tmp_path, monkeypatch):
+        """The app in this process, writing to a temporary database that the dashboard reads."""
+        from fastapi.testclient import TestClient
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        import proxy.decision_engine as engine
+        from proxy.main import app
+        from proxy.models import Base
+
+        url = f"sqlite:///{tmp_path}/decisions.db"
+        db = create_engine(url)
+        Base.metadata.create_all(db)
+        monkeypatch.setenv("OPA_ENABLED", "false")
+        monkeypatch.setattr(utils, "DATABASE_URL", url)
+        monkeypatch.setattr(utils, "PROXY_URL", "http://testserver")
+        # The real writer saves in the background; the engine's fallback saves at once
+        monkeypatch.setattr(engine, "get_decision_writer", lambda: None)
+        monkeypatch.setattr(engine, "get_session", sessionmaker(bind=db))
+        client = TestClient(app)
+        monkeypatch.setattr(utils.httpx, "post", lambda u, json, timeout: client.post(u, json=json))
+
+    def test_a_denial_is_shown_as_a_denial(self, proxy):
+        """Denials come back with HTTP 200; the demo console used to show them as allowed."""
+        result = utils.make_proxy_request(
+            "http.request", "GET", {"url": "http://169.254.169.254/"}, agent_id="demo_console"
+        )
+        assert result["status"] == "deny"
+        assert "DSL:deny" in result["rationale"]
+
+        not_listed = utils.make_proxy_request("no_such_tool", "x", {}, agent_id="demo_console")
+        assert not_listed["status"] == "deny"
+        assert "allowlist" in not_listed["rationale"]
+
+    def test_queries_find_the_decision(self, proxy):
+        result = utils.make_proxy_request(
+            "http.request", "GET", {"url": "http://169.254.169.254/"}, agent_id="demo_console"
+        )
+        rows = utils.get_decisions(tool_filter="http.request", allow_filter=False)
+        assert list(rows["trace_id"]) == [result["trace_id"]]
+        rule = rows["rules_hit"][0][0]
+        assert len(utils.get_decisions(rule_filter=rule)) == 1
+        assert utils.get_decisions(rule_filter=rule[:-1]).empty
+        assert utils.get_decisions(allow_filter=True).empty
+        assert utils.get_quick_stats()["total"] == 1
+        assert rule in set(utils.get_rule_hit_counts()["rule"])
+        assert len(utils.get_latency_distribution()) == 1
+        assert utils.search_by_trace_id(result["trace_id"])[0]["tool"] == "http.request"
+
+    def test_policy_editor_runs_the_policy(self, proxy):
+        policy = "def evaluate(context, data):\n    return {'deny': data['path'] == '/etc'}"
+        cases = [
+            {"name": "right", "input": {"path": "/etc"}, "deny": True},
+            {"name": "wrong", "input": {"path": "/tmp"}, "deny": True},
+        ]
+        result = utils.test_policy(policy, cases)
+        assert result["valid"] is True
+        assert [r["passed"] for r in result["results"]] == [True, False]
+        assert utils.test_policy("def evaluate(", [])["valid"] is False
 
 
 class TestSecurityConstraints:

@@ -45,12 +45,10 @@ def render():
         - **Latency Distribution**: Histogram with p50/p95/p99 percentiles
         - **Decision Timeline**: Time series of allows vs denies
 
-        ### SLO Monitoring
+        ### Latency target
 
-        The dashboard checks against defined SLOs:
-        - p95 latency ≤ 150ms
-        - Exploit block rate ≥ 90%
-        - False positive rate ≤ 1%
+        The latency chart shows whether p95 latency is within 150ms. The share of attacks
+        blocked cannot be read from live traffic; `python exploit/run.py` measures it.
         """
         )
 
@@ -76,7 +74,6 @@ def render():
 
         - Sensitive data is automatically redacted in responses
         - All requests are logged to the database
-        - Attack examples demonstrate blocking effectiveness
         """
         )
 
@@ -91,30 +88,24 @@ def render():
         - **Validation**: Test policies before deployment
         - **Syntax Help**: Built-in documentation and examples
 
-        ### Policy Format
+        ### Policy format
 
         ```python
-        def evaluate(envelope):
-            tool = envelope.get("tool", "")
-            args = envelope.get("args", {})
-
-            # Your policy logic here
-            if <condition>:
-                return {"allow": False, "rule": "deny_rule_name"}
-
-            return {"allow": True, "rule": "allow_default"}
+        def evaluate(context, data):
+            if data.get("path", "").startswith("/etc/"):
+                return {"deny": True, "rules_hit": ["my_rule"]}
+            return {"deny": False, "rules_hit": []}
         ```
 
-        ### Testing
-
-        Test cases are JSON arrays with structure:
+        ### Test cases
 
         ```json
         [
             {
                 "name": "test_name",
-                "envelope": {"tool": "...", "args": {...}},
-                "expected": {"allow": true}
+                "context": {"tool": "read_file"},
+                "input": {"path": "/etc/passwd"},
+                "deny": true
             }
         ]
         ```
@@ -132,7 +123,7 @@ def render():
         st.markdown(
             """
         **System**
-        - [GitHub Repository](https://github.com/your-org/safety-proxy)
+        - [GitHub Repository](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools)
         - [API Documentation](http://localhost:8000/docs)
         - [Grafana Dashboards](http://localhost:3000)
         """
@@ -144,7 +135,7 @@ def render():
         **Resources**
         - [OWASP Top 10](https://owasp.org/Top10/)
         - [MCP Protocol](https://modelcontextprotocol.io)
-        - [Policy Examples](https://github.com/your-org/safety-proxy/tree/main/policies)
+        - [Policy Examples](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/tree/main/policies)
         """
         )
 
