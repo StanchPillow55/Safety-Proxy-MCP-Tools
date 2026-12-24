@@ -44,6 +44,7 @@ def adapter_fail_safe_deny():
 @pytest.fixture
 def mock_model():
     """Mock transformers model and tokenizer."""
+    pytest.importorskip("transformers")
     with (
         patch("transformers.AutoTokenizer") as mock_tokenizer,
         patch("transformers.AutoModelForCausalLM") as mock_model,
@@ -191,6 +192,7 @@ class TestModelLoading:
 
     def test_load_without_transformers(self, adapter):
         """Test loading fails gracefully without transformers."""
+        pytest.importorskip("transformers")
         with patch("transformers.AutoTokenizer", side_effect=ImportError):
             with pytest.raises(Exception):
                 adapter.load()

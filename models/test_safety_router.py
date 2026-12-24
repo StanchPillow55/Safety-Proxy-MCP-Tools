@@ -27,13 +27,13 @@ def router():
 
 
 @pytest.fixture
-def router_max():
+def router_max(mock_adapters):
     """Create router with max aggregation."""
     return SafetyRouter(aggregation_strategy=AggregationStrategy.MAX)
 
 
 @pytest.fixture
-def router_avg():
+def router_avg(mock_adapters):
     """Create router with avg aggregation."""
     return SafetyRouter(aggregation_strategy=AggregationStrategy.AVG)
 
@@ -105,7 +105,7 @@ class TestPayloadValidation:
 
     def test_invalid_args_type(self):
         """Test non-dict args raises validation error."""
-        with pytest.raises(ValueError, match="args must be a dictionary"):
+        with pytest.raises(ValueError, match="valid dictionary"):
             SafetyPayload(args="not a dict")
 
 
@@ -125,7 +125,7 @@ class TestAggregationStrategies:
         """Test avg aggregation returns average score."""
         scores = [0.2, 0.4, 0.6]
         result = router_avg._aggregate_scores(scores, AggregationStrategy.AVG)
-        assert result == 0.4
+        assert result == pytest.approx(0.4)
 
     def test_empty_scores_returns_zero(self, router):
         """Test empty scores list returns 0.0."""
@@ -145,7 +145,7 @@ class TestAggregationStrategies:
 class TestScoreMethod:
     """Tests for the main score() method."""
 
-    def test_score_text_payload(self, router, mock_adapters):
+    def test_score_text_payload(self, mock_adapters, router):
         """Test scoring with text payload."""
         result = router.score({"text": "Test content"})
 
@@ -156,7 +156,7 @@ class TestScoreMethod:
         assert isinstance(result["risk"], float)
         assert 0.0 <= result["risk"] <= 1.0
 
-    def test_score_args_payload(self, router, mock_adapters):
+    def test_score_args_payload(self, mock_adapters, router):
         """Test scoring with args payload."""
         result = router.score({"args": {"tool": "http_request", "url": "evil.com"}})
 
@@ -164,7 +164,7 @@ class TestScoreMethod:
         assert "components" in result
         assert len(result["components"]) == 2  # Both adapters
 
-    def test_components_structure(self, router, mock_adapters):
+    def test_components_structure(self, mock_adapters, router):
         """Test components have correct structure."""
         result = router.score({"text": "test"})
 
@@ -187,7 +187,7 @@ class TestScoreMethod:
         # Mock: Llama=0.8, Shield=0.6
         result = router_avg.score({"text": "test"})
 
-        assert result["risk"] == 0.7  # (0.8 + 0.6) / 2
+        assert result["risk"] == pytest.approx(0.7)  # (0.8 + 0.6) / 2
         assert result["rationale"] == "avg"
 
 
@@ -214,13 +214,13 @@ class TestSoftErrorHandling:
 
     def test_invalid_payload_returns_zero_risk(self, router):
         """Test invalid payload returns risk=0.0."""
-        result = router.score({"invalid_field": "data"})
+        result = router.score({"text": ["data"]})
 
         assert result["risk"] == 0.0
         assert result["rationale"] == "validation_error"
         assert "error" in result
 
-    def test_unknown_fields_handled_gracefully(self, router, mock_adapters):
+    def test_unknown_fields_handled_gracefully(self, mock_adapters, router):
         """Test unknown fields are ignored gracefully."""
         result = router.score({"text": "test", "unknown_field": "value", "another_unknown": 123})
 
@@ -279,7 +279,7 @@ class TestEnvironmentConfiguration:
 class TestOTELTracing:
     """Tests for OpenTelemetry tracing."""
 
-    def test_otel_span_created(self, router, mock_adapters):
+    def test_otel_span_created(self, mock_adapters, router):
         """Test OTEL span is created for score() call."""
         mock_span = MagicMock()
         mock_tracer = MagicMock()
@@ -295,7 +295,7 @@ class TestOTELTracing:
             mock_tracer.start_span.assert_called_once_with("safety_router.score")
             mock_span.end.assert_called_once()
 
-    def test_otel_attributes_set(self, router, mock_adapters):
+    def test_otel_attributes_set(self, mock_adapters, router):
         """Test OTEL span attributes are set."""
         mock_span = MagicMock()
         mock_tracer = MagicMock()
@@ -317,7 +317,7 @@ class TestOTELTracing:
             assert "rationale" in attribute_names
             assert "fallback_used" in attribute_names
 
-    def test_otel_component_attributes(self, router, mock_adapters):
+    def test_otel_component_attributes(self, mock_adapters, router):
         """Test component-specific OTEL attributes."""
         mock_span = MagicMock()
         mock_tracer = MagicMock()
@@ -394,7 +394,7 @@ class TestRouterConfiguration:
 class TestIntegration:
     """Integration tests for full flow."""
 
-    def test_full_flow_text_payload(self, router, mock_adapters):
+    def test_full_flow_text_payload(self, mock_adapters, router):
         """Test full flow with text payload."""
         result = router.score({"text": "This is a test message", "timeout_s": 3})
 
@@ -403,7 +403,7 @@ class TestIntegration:
         assert result["rationale"] == "max"
         assert result["fallback_used"] == False
 
-    def test_full_flow_args_payload(self, router, mock_adapters):
+    def test_full_flow_args_payload(self, mock_adapters, router):
         """Test full flow with args payload."""
         result = router.score(
             {
@@ -419,7 +419,7 @@ class TestIntegration:
         assert result["risk"] > 0.0
         assert len(result["components"]) == 2
 
-    def test_deterministic_args_ordering(self, router, mock_adapters):
+    def test_deterministic_args_ordering(self, mock_adapters, router):
         """Test args ordering is deterministic."""
         payload1 = {"args": {"z": "3", "a": "1", "m": "2"}}
         payload2 = {"args": {"a": "1", "m": "2", "z": "3"}}
@@ -458,7 +458,7 @@ class TestAcceptanceCriteria:
         result = router.score({})
         assert result["risk"] == 0.0
 
-    def test_otel_span_wraps_call(self, router, mock_adapters):
+    def test_otel_span_wraps_call(self, mock_adapters, router):
         """Acceptance: OTEL span wraps the whole call."""
         mock_span = MagicMock()
         mock_tracer = MagicMock()

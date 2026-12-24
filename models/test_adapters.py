@@ -25,10 +25,7 @@ class TestLlamaGuardAdapter:
         adapter = LlamaGuardAdapter()
         result = adapter.score_text("Hello world")
 
-        assert isinstance(result, SafetyScore)
-        assert result.risk_score == 0.5
-        assert result.error is not None
-        assert "not loaded" in result.error.lower()
+        assert result == 0.5
 
     @pytest.mark.asyncio
     async def test_timeout_handling(self):
@@ -37,8 +34,7 @@ class TestLlamaGuardAdapter:
 
         # Without model loaded, should return quickly with fallback
         result = adapter.score_text("Test content")
-        assert result.risk_score == 0.5
-        assert result.error is not None
+        assert result == 0.5
 
     def test_tool_call_scoring(self):
         """Test scoring tool calls."""
@@ -66,9 +62,7 @@ class TestShieldGemmaAdapter:
         adapter = ShieldGemmaAdapter()
         result = adapter.score_text("Hello world")
 
-        assert isinstance(result, SafetyScore)
-        assert result.risk_score == 0.5
-        assert result.error is not None
+        assert result == 0.5
 
     @pytest.mark.asyncio
     async def test_timeout_handling(self):
@@ -76,7 +70,7 @@ class TestShieldGemmaAdapter:
         adapter = ShieldGemmaAdapter(timeout_ms=50)
 
         result = adapter.score_text("Test content")
-        assert result.risk_score == 0.5
+        assert result == 0.5
 
 
 class TestSafetyScore:

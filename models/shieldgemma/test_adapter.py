@@ -51,6 +51,7 @@ def adapter_with_fallback(mock_llama_guard):
 @pytest.fixture
 def mock_model():
     """Mock transformers model and tokenizer."""
+    pytest.importorskip("transformers")
     with (
         patch("transformers.AutoTokenizer") as mock_tokenizer,
         patch("transformers.AutoModelForCausalLM") as mock_model,

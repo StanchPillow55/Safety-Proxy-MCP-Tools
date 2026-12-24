@@ -80,6 +80,28 @@ def compute_policy_sha() -> str:
         return "unknown"
 
 
+def _text_to_score(data: Any) -> str:
+    """Everything the caller sent, so nothing can hide beside a harmless `text` field."""
+    if isinstance(data, dict):
+        if len(data) == 1:
+            only = next(iter(data.items()))
+            if only[0] in ("text", "prompt", "content") and isinstance(only[1], str):
+                return only[1]
+        return str(data)
+    return "" if data is None else str(data)
+
+
+def _is_unscored(result: Dict[str, Any]) -> bool:
+    """True if any model that should have judged the input did not. Empty input has nothing to judge."""
+    if result.get("rationale") == "empty_text":
+        return False
+    return (
+        bool(result.get("error"))
+        or result.get("rationale") == "all_components_failed"
+        or any(c.get("error") for c in result.get("components", []))
+    )
+
+
 def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[str, Any]:
     """Evaluate MCP request through the decision pipeline.
 
@@ -220,15 +242,11 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             add_span_event(span, "model_scoring_started")
             router = get_safety_router()
 
-            text = None
-            if isinstance(data, dict):
-                text = data.get("text") or data.get("prompt") or data.get("content")
-
-            if not text and isinstance(data, dict):
-                text = str(data)
-
-            model_payload = {"text": text, "args": data if isinstance(data, dict) else None}
-            model_result = router.score(model_payload)
+            model_result = router.score({"text": _text_to_score(data)})
+            if _is_unscored(model_result):
+                # The router reports its own failures as risk 0.0. Nothing judged this request, so deny it.
+                logger.error("Input could not be scored, denying")
+                model_result = {**model_result, "risk": 1.0, "rationale": "unscored_input"}
             model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
 
             logger.info(
