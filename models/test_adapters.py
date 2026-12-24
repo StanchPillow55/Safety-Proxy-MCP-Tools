@@ -22,7 +22,7 @@ class TestLlamaGuardAdapter:
     @pytest.mark.asyncio
     async def test_score_without_model(self):
         """Test scoring without loaded model returns fallback."""
-        adapter = LlamaGuardAdapter()
+        adapter = LlamaGuardAdapter(fail_safe_deny=False)
         result = adapter.score_text("Hello world")
 
         assert result == 0.5
@@ -30,7 +30,7 @@ class TestLlamaGuardAdapter:
     @pytest.mark.asyncio
     async def test_timeout_handling(self):
         """Test timeout protection."""
-        adapter = LlamaGuardAdapter(timeout_ms=100)
+        adapter = LlamaGuardAdapter(timeout_ms=100, fail_safe_deny=False)
 
         # Without model loaded, should return quickly with fallback
         result = adapter.score_text("Test content")
@@ -59,7 +59,7 @@ class TestShieldGemmaAdapter:
     @pytest.mark.asyncio
     async def test_score_without_model(self):
         """Test scoring without loaded model returns fallback."""
-        adapter = ShieldGemmaAdapter()
+        adapter = ShieldGemmaAdapter(fail_safe_deny=False)
         result = adapter.score_text("Hello world")
 
         assert result == 0.5
@@ -67,7 +67,7 @@ class TestShieldGemmaAdapter:
     @pytest.mark.asyncio
     async def test_timeout_handling(self):
         """Test timeout protection."""
-        adapter = ShieldGemmaAdapter(timeout_ms=50)
+        adapter = ShieldGemmaAdapter(timeout_ms=50, fail_safe_deny=False)
 
         result = adapter.score_text("Test content")
         assert result == 0.5
