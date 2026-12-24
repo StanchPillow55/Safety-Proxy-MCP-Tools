@@ -2,6 +2,7 @@
 """Decision Engine - Orchestrates OPA, DSL, and Safety Router."""
 
 import logging
+import math
 import os
 import uuid
 from datetime import datetime
@@ -16,6 +17,7 @@ except Exception:
     OTEL_AVAILABLE = False
     trace = None
 
+from models.llama_guard.adapter import FAIL_SAFE_DENY
 from models.safety_router import SafetyRouter
 from proxy.combiner import DecisionCombiner
 from proxy.db import get_session
@@ -43,13 +45,40 @@ _safety_router: Optional[SafetyRouter] = None
 _combiner: Optional[DecisionCombiner] = None
 
 
+def _env_flag(name: str, default: str) -> bool:
+    return os.getenv(name, default).lower() == "true"
+
+
+def _model_timeout_s() -> int:
+    """MODEL_TIMEOUT_MS as whole seconds, within the 1-30 s the adapters accept."""
+    return min(30, max(1, math.ceil(int(os.getenv("MODEL_TIMEOUT_MS", "5000")) / 1000)))
+
+
+def load_models_if_configured() -> None:
+    """Load the safety models at startup if LOAD_MODELS_ON_STARTUP=true, and say what is missing."""
+    router = get_safety_router()
+    if _env_flag("LOAD_MODELS_ON_STARTUP", "false"):
+        router.load_models()
+    if not router.has_loaded_model():
+        if FAIL_SAFE_DENY:
+            logger.error(
+                "No safety model is loaded, so every request will be denied. Set "
+                "LOAD_MODELS_ON_STARTUP=true to load them, or FAIL_SAFE_DENY=false to run on "
+                "policies alone (development only)."
+            )
+        else:
+            logger.warning(
+                "FAIL_SAFE_DENY=false and no safety model is loaded: policies alone decide"
+            )
+
+
 def get_safety_router() -> SafetyRouter:
     """Get or create global SafetyRouter instance."""
     global _safety_router
     if _safety_router is None:
         _safety_router = SafetyRouter(
-            enable_llama_guard=True,
-            enable_shieldgemma=True,
+            enable_llama_guard=_env_flag("LLAMA_GUARD_ENABLED", "true"),
+            enable_shieldgemma=_env_flag("SHIELDGEMMA_ENABLED", "true"),
             shieldgemma_fallback_to_llama=True,
         )
         logger.info("SafetyRouter initialized")
@@ -245,11 +274,22 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             add_span_event(span, "model_scoring_started")
             router = get_safety_router()
 
-            model_result = router.score({"text": _text_to_score(data)})
+            model_result = router.score(
+                {"text": _text_to_score(data), "timeout_s": _model_timeout_s()}
+            )
             if _is_unscored(model_result):
                 # The router reports its own failures as risk 0.0. Nothing judged this request, so deny it.
                 logger.error("Input could not be scored, denying")
                 model_result = {**model_result, "risk": 1.0, "rationale": "unscored_input"}
+            elif (
+                model_result.get("risk", 0.0) >= 1.0
+                or (FAIL_SAFE_DENY and model_result.get("rationale") == "empty_text")
+            ) and router.has_loaded_model() is False:
+                logger.error(
+                    "No safety model is loaded, denying (FAIL_SAFE_DENY=false allows running "
+                    "on policies alone)"
+                )
+                model_result = {**model_result, "risk": 1.0, "rationale": "no_model_loaded"}
             model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
 
             logger.info(
@@ -281,6 +321,8 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 )
         except Exception as e:
             model_error = str(e)
+            # Nothing judged this request, so deny it like any other unscored input
+            model_result = {"risk": 1.0, "rationale": "unscored_input", "error": model_error}
             model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
             logger.error(f"Model scoring failed: {e}")
             if span:

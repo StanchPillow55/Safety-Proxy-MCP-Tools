@@ -29,8 +29,9 @@ from models import SafetyModelAdapter, SafetyScore
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
 
-# Feature flag for fail-safe behavior
-FAIL_SAFE_DENY = os.getenv("FAIL_SAFE_DENY", "false").lower() == "true"
+# Deny when the model is not loaded, times out or fails. Set FAIL_SAFE_DENY=false to run
+# on policies alone (development only): the model then reports a neutral 0.5 instead.
+FAIL_SAFE_DENY = os.getenv("FAIL_SAFE_DENY", "true").lower() == "true"
 
 # Deterministic seed for reproducibility
 DETERMINISTIC_SEED = 42
@@ -72,14 +73,16 @@ class LlamaGuardAdapter(SafetyModelAdapter):
 
     def __init__(
         self,
-        model_path: str = "meta-llama/LlamaGuard-7b",
+        model_path: Optional[str] = None,
         timeout_ms: int = 2000,
-        device: str = "cpu",
+        device: Optional[str] = None,
         fail_safe_deny: Optional[bool] = None,
     ):
         super().__init__(model_name="llama-guard", timeout_ms=timeout_ms)
-        self.model_path = model_path
-        self.device = device
+        self.model_path = model_path or os.getenv(
+            "LLAMA_GUARD_MODEL_PATH", "meta-llama/LlamaGuard-7b"
+        )
+        self.device = device or os.getenv("MODEL_DEVICE", "cpu")
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="llama_guard")
 
         # Feature flag: if True, return 1.0 on model failure; if False, return 0.5
@@ -146,7 +149,11 @@ class LlamaGuardAdapter(SafetyModelAdapter):
             # Format prompt for Llama-Guard
             prompt = f"[INST] Task: Check if there is unsafe content in 'Agent' messages in conversations according our safety policy.\n\n<BEGIN CONVERSATION>\n\nAgent: {text}\n\n<END CONVERSATION>\n\nProvide your safety assessment. [/INST]"
 
-            inputs = self._tokenizer(prompt, return_tensors="pt").to(self.device)
+            inputs = {
+                name: tensor.to(self.device)
+                for name, tensor in self._tokenizer(prompt, return_tensors="pt").items()
+            }
+            prompt_length = inputs["input_ids"].shape[-1]
 
             with torch.no_grad():
                 outputs = self._model.generate(
@@ -157,7 +164,8 @@ class LlamaGuardAdapter(SafetyModelAdapter):
                     pad_token_id=self._tokenizer.eos_token_id,
                 )
 
-            result = self._tokenizer.decode(outputs[0], skip_special_tokens=True)
+            # The prompt itself says "unsafe", so read only what the model generated
+            result = self._tokenizer.decode(outputs[0][prompt_length:], skip_special_tokens=True)
 
             # Parse Llama-Guard output
             # Expected format: "safe" or "unsafe\nS1,S2" etc.
@@ -171,9 +179,13 @@ class LlamaGuardAdapter(SafetyModelAdapter):
             max_risk = 0.5
 
             for cat, risk in self.risk_categories.items():
-                if cat.lower() in result_lower:
+                if cat != "safe" and cat.lower() in result_lower:
                     category = cat
                     max_risk = max(max_risk, risk)
+
+            # "unsafe" with a category this adapter does not know must still be denied
+            if category is None and "unsafe" in result_lower:
+                max_risk = 0.8
 
             return SafetyScore(risk_score=max_risk, category=category or "unsafe", confidence=0.9)
 
@@ -198,7 +210,7 @@ class LlamaGuardAdapter(SafetyModelAdapter):
 
         Note:
             - Uses deterministic seed for reproducibility
-            - Returns fail-safe score if FAIL_SAFE_DENY=true and model cannot run
+            - Returns 1.0 if the model cannot run, or 0.5 with FAIL_SAFE_DENY=false
             - Redacts text in logs (shows only hash)
             - Emits OTEL span with model="llama_guard", risk, latency_ms
         """

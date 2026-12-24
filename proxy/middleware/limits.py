@@ -21,6 +21,19 @@ from proxy.config import get_limits_config
 logger = logging.getLogger(__name__)
 
 
+def tool_denied_response(agent_id: str, tool: str, reason: str) -> JSONResponse:
+    """403 response for a tool the agent's allowlist does not permit."""
+    return JSONResponse(
+        status_code=403,
+        content={
+            "error": "Forbidden",
+            "message": reason,
+            "agent_id": agent_id,
+            "tool": tool,
+        },
+    )
+
+
 class LimitsMiddleware(BaseHTTPMiddleware):
     """Middleware for enforcing request limits and rate limiting."""
 
@@ -100,7 +113,8 @@ class LimitsMiddleware(BaseHTTPMiddleware):
                 request._body = body
 
                 data = json.loads(body.decode("utf-8"))
-                context = data.get("context", {})
+                # Nested envelope, or the flat v1 format with the same fields at top level
+                context = data["context"] if "context" in data else data
                 agent_id = context.get("agent_id")
                 tool = context.get("tool")
             except Exception as e:
@@ -124,21 +138,11 @@ class LimitsMiddleware(BaseHTTPMiddleware):
                 )
 
         # 3. Check tool allowlist (if agent_id and tool available)
-        if agent_id and tool:
-            if not self.config.is_tool_allowed(agent_id, tool):
-                logger.warning(
-                    f"Tool '{tool}' not allowed for agent '{agent_id}'. "
-                    f"Returning 403 Forbidden."
-                )
-                return JSONResponse(
-                    status_code=403,
-                    content={
-                        "error": "Forbidden",
-                        "message": f"Tool '{tool}' is not in the allowlist for agent '{agent_id}'",
-                        "agent_id": agent_id,
-                        "tool": tool,
-                    },
-                )
+        # Only an early exit: /mcp/call checks again on the request as actually parsed
+        if isinstance(agent_id, str) and isinstance(tool, str):
+            reason = self.config.tool_denial_reason(agent_id, tool)
+            if reason:
+                return tool_denied_response(agent_id, tool, reason)
 
         # All checks passed, forward to application
         response = await call_next(request)

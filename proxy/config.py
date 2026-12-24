@@ -32,6 +32,17 @@ class LimitsConfig:
         self.allowlist_path = os.getenv("AGENT_ALLOWLIST_PATH", "config/agent_allowlists.yaml")
         self.allowlist_enabled = os.getenv("ALLOWLIST_ENABLED", "true").lower() == "true"
 
+        # Opt-out for development: give an agent that is neither listed nor covered by a
+        # "default" entry every tool. Off by default, so such an agent gets nothing.
+        self.allow_unlisted_agents = (
+            os.getenv("ALLOWLIST_ALLOW_UNLISTED_AGENTS", "false").lower() == "true"
+        )
+        if self.allow_unlisted_agents:
+            logger.warning(
+                "ALLOWLIST_ALLOW_UNLISTED_AGENTS=true: agents without an allowlist entry "
+                "may use every tool"
+            )
+
         # Cache for loaded allowlists
         self._allowlists: Optional[Dict[str, Set[str]]] = None
         # False until a usable allowlist file has been loaded; while False, deny all tools
@@ -50,8 +61,10 @@ class LimitsConfig:
 
         Returns:
             Set of allowed tool names. Empty (deny all) if the allowlist file is
-            missing, unreadable or defines no allowlists. None if allowlists are
-            disabled, or the file is valid but covers neither this agent nor "default".
+            missing, unreadable or defines no allowlists, if the agent's own list is
+            empty, or if the file covers neither this agent nor "default".
+            None (no restriction) only if allowlists are disabled, or the agent is not
+            covered and ALLOWLIST_ALLOW_UNLISTED_AGENTS=true.
         """
         if not self.allowlist_enabled:
             logger.debug("Tool allowlists disabled")
@@ -70,6 +83,8 @@ class LimitsConfig:
         if allowlist is None:
             # Check for default allowlist
             allowlist = self._allowlists.get("default")
+        if allowlist is None and not self.allow_unlisted_agents:
+            return set()
 
         return allowlist
 
@@ -104,9 +119,16 @@ class LimitsConfig:
             self._allowlists = {}
             for agent_config in data["agents"]:
                 agent_id = agent_config.get("agent_id")
-                tools = agent_config.get("allowed_tools", [])
+                tools = agent_config.get("allowed_tools") or []
 
-                if agent_id and tools:
+                if not isinstance(tools, list):
+                    logger.error(
+                        f"allowed_tools for {agent_id} is not a list; denying it every tool"
+                    )
+                    tools = []
+
+                if agent_id:
+                    # An empty list means "no tools", so it must not fall back to "default"
                     self._allowlists[agent_id] = set(tools)
                     logger.info(f"Loaded allowlist for {agent_id}: {len(tools)} tools allowed")
 
@@ -145,25 +167,31 @@ class LimitsConfig:
         Returns:
             True if tool is allowed, False otherwise
         """
-        if not self.allowlist_enabled:
-            # Allowlists disabled - allow all tools
-            return True
+        return self.tool_denial_reason(agent_id, tool) is None
 
+    def tool_denial_reason(self, agent_id: str, tool: str) -> Optional[str]:
+        """Say why an agent may not use a tool, or return None if it may.
+
+        Args:
+            agent_id: Agent identifier
+            tool: Tool name
+        """
         allowlist = self.get_agent_allowlist(agent_id)
+        if allowlist is None or tool in allowlist:
+            return None
 
-        if allowlist is None:
-            # No allowlist configured for agent - allow all tools
-            logger.debug(f"No allowlist for agent {agent_id}, allowing all tools")
-            return True
-
-        # Check if tool is in allowlist
-        allowed = tool in allowlist
-        if not allowed:
-            logger.warning(
-                f"Tool '{tool}' not in allowlist for agent '{agent_id}'. "
-                f"Allowed tools: {sorted(allowlist)}"
+        if not self._allowlists_usable:
+            reason = "no usable allowlist file is loaded, so every tool is denied"
+        elif agent_id not in self._allowlists and "default" not in self._allowlists:
+            reason = (
+                f"agent '{agent_id}' has no allowlist entry and there is no 'default' entry, "
+                "so every tool is denied"
             )
-        return allowed
+        else:
+            reason = f"Tool '{tool}' is not in the allowlist for agent '{agent_id}'"
+
+        logger.warning(f"Denied tool '{tool}' for agent '{agent_id}': {reason}")
+        return reason
 
 
 # Global configuration instance

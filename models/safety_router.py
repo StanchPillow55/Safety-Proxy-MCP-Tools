@@ -305,6 +305,10 @@ class SafetyRouter:
             else:
                 final_risk = self._aggregate_scores(valid_scores, self.aggregation_strategy)
                 rationale = self.aggregation_strategy.value
+                if max(valid_scores) >= 1.0:
+                    # 1.0 is what a model that could not run reports (FAIL_SAFE_DENY).
+                    # Averaging must not water that down to an allow.
+                    final_risk = 1.0
 
             # Create result
             result = SafetyResult(
@@ -361,8 +365,12 @@ class SafetyRouter:
             if span:
                 span.end()
 
+    def has_loaded_model(self) -> bool:
+        """Whether at least one enabled model is loaded and can judge input."""
+        return any(a is not None and a.is_loaded() for a in (self.llama_guard, self.shieldgemma))
+
     def load_models(self) -> None:
-        """Load all configured model adapters."""
+        """Load all configured model adapters. A model that fails to load is logged."""
         if self.llama_guard:
             try:
                 self.llama_guard.load()

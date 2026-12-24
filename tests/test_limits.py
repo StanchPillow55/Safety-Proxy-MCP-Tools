@@ -377,8 +377,9 @@ agents:
         assert data["agent_id"] == "restricted-agent"
         assert data["tool"] == "delete_file"
 
-    def test_agent_without_allowlist_allowed(self, client, tmp_path):
-        """Test agent without specific allowlist uses default or allows all."""
+    @pytest.mark.parametrize("opted_out", [False, True])
+    def test_agent_without_allowlist(self, client, tmp_path, opted_out):
+        """An agent covered by no entry is denied, unless the operator opted out."""
         from proxy.config import get_limits_config
 
         config = get_limits_config()
@@ -397,10 +398,12 @@ agents:
         # Save original state
         original_path = config.allowlist_path
         original_allowlists = config._allowlists
+        original_usable = config._allowlists_usable
 
         try:
             # Update config to use temp file
             config.allowlist_path = str(allowlist_file)
+            config.allow_unlisted_agents = opted_out
             config._allowlists = None
             config._load_allowlists()
 
@@ -415,12 +418,17 @@ agents:
             }
 
             response = client.post("/mcp/call", json=payload)
-            # Should not be blocked (no allowlist for this agent, and no default in config)
-            assert response.status_code != 403
+            if opted_out:
+                assert response.status_code != 403
+            else:
+                assert response.status_code == 403
+                assert "no allowlist entry" in response.json()["message"]
         finally:
             # Restore original state
             config.allowlist_path = original_path
             config._allowlists = original_allowlists
+            config._allowlists_usable = original_usable
+            config.allow_unlisted_agents = False
 
     def test_allowlist_disabled(self, client):
         """Test tool allowlists can be disabled."""
@@ -642,6 +650,28 @@ class TestAllowlistFailsClosed:
         path.write_text(self.GOOD)
         config.reload_allowlists()
         assert config.is_tool_allowed("a", "read_file") is True
+
+    def test_empty_list_does_not_fall_back_to_default(self, path):
+        path.write_text(
+            "agents:\n"
+            "  - agent_id: default\n    allowed_tools: [read_file]\n"
+            "  - agent_id: none\n    allowed_tools: []\n"
+            "  - agent_id: absent\n"
+            "  - agent_id: malformed\n    allowed_tools: read_file\n"
+        )
+        config = LimitsConfig()
+        for agent in ("none", "absent", "malformed"):
+            assert config.is_tool_allowed(agent, "read_file") is False
+        assert config.is_tool_allowed("anyone-else", "read_file") is True
+
+    def test_unlisted_agent_opt_out(self, path, monkeypatch):
+        path.write_text(self.GOOD)
+        assert LimitsConfig().is_tool_allowed("unlisted", "read_file") is False
+
+        monkeypatch.setenv("ALLOWLIST_ALLOW_UNLISTED_AGENTS", "true")
+        config = LimitsConfig()
+        assert config.is_tool_allowed("unlisted", "read_file") is True
+        assert config.is_tool_allowed("a", "delete_file") is False
 
     def test_explicitly_disabled_still_allows(self, path, monkeypatch):
         monkeypatch.setenv("ALLOWLIST_ENABLED", "false")

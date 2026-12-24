@@ -2,10 +2,14 @@
 #
 # This file defines which tools each agent is allowed to use.
 # An agent that is not listed gets the "default" allowlist below. If there is no
-# "default" entry either, all tools are allowed for that agent.
+# "default" entry either, that agent is denied every tool.
 #
+# An agent listed with "allowed_tools: []" gets no tools; it does not fall back to "default".
 # If this file is missing, invalid or defines no allowlists, all tools are denied.
-# To turn allowlists off on purpose, set ALLOWLIST_ENABLED=false.
+#
+# Opt-outs, for development:
+#   ALLOWLIST_ALLOW_UNLISTED_AGENTS=true  agents not covered here get every tool
+#   ALLOWLIST_ENABLED=false               no allowlist checks at all
 #
 # Format:
 #   agents:

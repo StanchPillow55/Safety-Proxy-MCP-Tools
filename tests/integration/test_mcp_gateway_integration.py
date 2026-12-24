@@ -59,6 +59,7 @@ def create_gateway_params(
     agent_id: str = "test_agent",
     auth_token: str = None,
     errlog: io.TextIOBase = None,
+    extra_env: dict = None,
 ) -> StdioServerParameters:
     """Helper to build StdioServerParameters for launching the gateway."""
     cmd_args = [
@@ -88,6 +89,9 @@ def create_gateway_params(
     env = dict(os.environ)
     env["PYTHONPATH"] = "."
     env["OPA_ENABLED"] = "false"  # Standalone local evaluation
+    env["FAIL_SAFE_DENY"] = "false"  # No model weights here: decide on policies alone
+    env["AGENT_ALLOWLIST_PATH"] = "tests/fixtures/gateway_allowlist.yaml"
+    env.update(extra_env or {})
     if workspace_root:
         env["WORKSPACE_ROOT"] = workspace_root
 
@@ -401,3 +405,34 @@ def test_agent_controlled_metadata_cannot_grant_authority():
     data = resp.json()
     assert data["allow"] is False
     assert "command_injection:path_traversal" in data["rules_hit"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "agent_id, tool, extra_env, expected",
+    [
+        ("test_agent", "read_file", {"FAIL_SAFE_DENY": "true"}, "no_safety_model_loaded"),
+        ("read-only-agent", "echo", {}, "is not in the allowlist"),
+        (
+            "test_agent",
+            "read_file",
+            {"AGENT_ALLOWLIST_PATH": "missing.yaml"},
+            "no usable allowlist",
+        ),
+    ],
+)
+async def test_strict_defaults_deny(disposable_workspace, agent_id, tool, extra_env, expected):
+    """With no opt-out, the embedded gateway denies and says why."""
+    params = create_gateway_params(
+        workspace_root=disposable_workspace["root"], agent_id=agent_id, extra_env=extra_env
+    )
+    arguments = {"path": disposable_workspace["safe_file"]} if tool == "read_file" else {}
+
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(tool, arguments=arguments)
+
+    assert result.is_error is True
+    assert "DENY" in result.content[0].text
+    assert expected in result.content[0].text

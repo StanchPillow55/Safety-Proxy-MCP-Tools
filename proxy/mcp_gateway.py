@@ -106,6 +106,17 @@ class SafetyProxyGateway:
             return "exec"
         return "call"
 
+    @staticmethod
+    def _allowlist_denial(reason: str) -> Dict[str, Any]:
+        """Decision for a tool the agent's allowlist does not permit."""
+        return {
+            "allow": False,
+            "rationale": [f"ALLOWLIST:denied({reason})"],
+            "rules_hit": ["allowlist:tool_not_allowed"],
+            "risk": 1.0,
+            "error": False,
+        }
+
     async def _evaluate_tool_call(
         self,
         tool_name: str,
@@ -169,6 +180,8 @@ class SafetyProxyGateway:
                             "error": True,
                             "error_category": "AUTHENTICATION_FAILED",
                         }
+                    if resp.status_code == 403 and "tool" in resp.json():
+                        return self._allowlist_denial(resp.json().get("message", "Forbidden"))
                     if resp.status_code == 403:
                         err_detail = resp.json().get("detail", "Forbidden")
                         return {
@@ -195,8 +208,14 @@ class SafetyProxyGateway:
 
         # 3. Embedded in-process policy evaluation
         try:
+            from proxy.config import get_limits_config
             from proxy.decision_engine import evaluate_request
             from proxy.main import MCPCallIn, MCPContext
+
+            # The HTTP server checks the allowlist itself; embedded, nothing else would
+            denial_reason = get_limits_config().tool_denial_reason(self.agent_id, tool_name)
+            if denial_reason:
+                return self._allowlist_denial(denial_reason)
 
             call_in = MCPCallIn(
                 request_id=trace_id,

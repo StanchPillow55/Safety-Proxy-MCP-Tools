@@ -9,11 +9,12 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, validator
 
+from proxy.config import get_limits_config
 from proxy.db import init_db
-from proxy.decision_engine import evaluate_request
+from proxy.decision_engine import evaluate_request, load_models_if_configured
 from proxy.metrics import get_content_type, get_metrics, init_metrics, track_request
 from proxy.middleware.auth import AuthMiddleware, User, get_current_user, require_role
-from proxy.middleware.limits import LimitsMiddleware
+from proxy.middleware.limits import LimitsMiddleware, tool_denied_response
 from proxy.telemetry import init_otel, tracer
 
 logger = logging.getLogger(__name__)
@@ -122,6 +123,8 @@ async def startup():
         logger.info("Database initialized")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
+
+    load_models_if_configured()
 
     logger.info("Safety Proxy startup complete")
 
@@ -262,6 +265,13 @@ async def mcp_call(
             status_code=403,
             detail=f"Forbidden: Principal '{user.sub}' is not authorized to act as '{call_in.context.agent_id}'",
         )
+
+    # Tool allowlist, on the parsed request, so no request format can avoid it
+    denial_reason = get_limits_config().tool_denial_reason(
+        call_in.context.agent_id, call_in.context.tool
+    )
+    if denial_reason:
+        return tool_denied_response(call_in.context.agent_id, call_in.context.tool, denial_reason)
 
     # 2. Prevent agent-controlled metadata from granting authority
     FORBIDDEN_METADATA = {

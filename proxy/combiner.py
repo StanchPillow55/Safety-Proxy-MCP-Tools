@@ -18,8 +18,19 @@ ALLOWLIST_TOOLS = (
     set(os.getenv("ALLOWLIST_TOOLS", "").split(",")) if os.getenv("ALLOWLIST_TOOLS") else set()
 )
 
+# Opt-out for development: let a passing model score alone allow a request that neither
+# OPA nor the DSL evaluated. Off by default, so such a request is denied.
+ALLOW_WITHOUT_POLICY = os.getenv("ALLOW_WITHOUT_POLICY", "false").lower() == "true"
+
 # Enable early exit optimization (skip models if policies already deny)
 ENABLE_EARLY_EXIT = os.getenv("ENABLE_EARLY_EXIT", "true").lower() == "true"
+
+
+# Model results that mean "nothing judged this", and the reason to report for them
+UNJUDGED_RATIONALES = {
+    "no_model_loaded": "MODEL:no_safety_model_loaded_deny_by_default",
+    "unscored_input": "MODEL:input_not_scored_deny_by_default",
+}
 
 
 class DecisionSource(str, Enum):
@@ -80,10 +91,12 @@ class DecisionCombiner:
     1. If OPA denies -> DENY (highest precedence)
     2. If DSL denies -> DENY
     3. If Model risk >= threshold -> DENY
-    4. Otherwise -> ALLOW
+    4. If neither OPA nor DSL evaluated the request -> DENY
+    5. Otherwise -> ALLOW
 
     Fail-Safe:
-    - On error, default to DENY unless tool is in allowlist
+    - With no policy verdict, DENY unless the tool is in allowlist_tools, or
+      allow_without_policy is set and the model passed the request
     - Errors are logged but don't block the decision flow
     """
 
@@ -92,6 +105,7 @@ class DecisionCombiner:
         risk_threshold: float = RISK_THRESHOLD,
         allowlist_tools: Optional[set] = None,
         enable_early_exit: bool = ENABLE_EARLY_EXIT,
+        allow_without_policy: bool = ALLOW_WITHOUT_POLICY,
     ):
         """
         Initialize decision combiner.
@@ -100,10 +114,12 @@ class DecisionCombiner:
             risk_threshold: Risk threshold for model-based deny (0-1)
             allowlist_tools: Set of tool names that fail-open on error
             enable_early_exit: Skip expensive model calls if policies already deny
+            allow_without_policy: Let the model alone allow a request no policy evaluated
         """
         self.risk_threshold = risk_threshold
-        self.allowlist_tools = allowlist_tools or ALLOWLIST_TOOLS
+        self.allowlist_tools = set(allowlist_tools or ALLOWLIST_TOOLS)
         self.enable_early_exit = enable_early_exit
+        self.allow_without_policy = allow_without_policy
 
         logger.info(
             f"DecisionCombiner initialized: risk_threshold={risk_threshold}, "
@@ -143,6 +159,8 @@ class DecisionCombiner:
 
         # Track if we have any valid results
         has_valid_result = False
+        # Track if OPA or DSL gave a verdict; a model score alone is not one
+        policy_evaluated = False
 
         # 1. Evaluate OPA (highest precedence)
         opa_deny = False
@@ -150,7 +168,7 @@ class DecisionCombiner:
             logger.warning(f"OPA error: {opa_error}")
             error_messages.append(f"OPA:{opa_error}")
         elif opa_result is not None:
-            has_valid_result = True
+            has_valid_result = policy_evaluated = True
             if not opa_result:  # OPA returned False (deny)
                 opa_deny = True
                 rationale.append("OPA:deny")
@@ -163,7 +181,7 @@ class DecisionCombiner:
             logger.warning(f"DSL error: {dsl_error}")
             error_messages.append(f"DSL:{dsl_error}")
         elif dsl_result:
-            has_valid_result = True
+            has_valid_result = policy_evaluated = True
             if dsl_result.get("deny", False):
                 dsl_deny = True
                 rationale.append("DSL:deny")
@@ -199,13 +217,16 @@ class DecisionCombiner:
         if model_error:
             logger.warning(f"Model error: {model_error}")
             error_messages.append(f"MODEL:{model_error}")
-        elif model_result:
+        if model_result:
             has_valid_result = True
             risk = model_result.get("risk", 0.0)
 
             if risk >= self.risk_threshold:
                 model_deny = True
-                rationale.append(f"MODEL:high_risk(risk={risk:.2f}>={self.risk_threshold})")
+                unjudged = UNJUDGED_RATIONALES.get(model_result.get("rationale"))
+                rationale.append(
+                    unjudged or f"MODEL:high_risk(risk={risk:.2f}>={self.risk_threshold})"
+                )
                 sources.append(DecisionSource.MODEL)
                 logger.info(
                     f"Model denied request: risk={risk:.2f} >= threshold={self.risk_threshold}"
@@ -246,6 +267,18 @@ class DecisionCombiner:
         # 5. Combine decisions with precedence: OPA > DSL > Model
         if opa_deny or dsl_deny or model_deny:
             allow = False
+        elif (
+            not policy_evaluated
+            and not self.allow_without_policy
+            and tool not in self.allowlist_tools
+        ):
+            allow = False
+            rationale.append("ERROR:no_policy_evaluated_deny_by_default")
+            sources.append(DecisionSource.ERROR_DENY)
+            logger.error(
+                "Neither OPA nor DSL evaluated the request, denying "
+                "(set ALLOW_WITHOUT_POLICY=true to let the model score decide)"
+            )
         else:
             allow = True
             rationale.append("ALLOW:all_checks_passed")
