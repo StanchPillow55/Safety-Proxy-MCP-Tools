@@ -2,7 +2,8 @@ fastapi
 uvicorn[standard]
 httpx
 pydantic
-sqlalchemy
+# 2.1 makes psycopg 3 the driver for postgresql:// URLs; psycopg2 is what is installed below
+sqlalchemy<2.1
 alembic
 aiofiles
 redis

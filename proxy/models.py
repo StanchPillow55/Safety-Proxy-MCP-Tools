@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, Index, Integer, String
+from sqlalchemy import DDL, JSON, Boolean, Column, DateTime, Index, Integer, String, event
 from sqlalchemy.ext.declarative import declarative_base
 
 Base = declarative_base()
@@ -43,3 +43,11 @@ class Decision(Base):
         Index("idx_ts_allow", "ts", "allow"),  # Legacy index
         Index("idx_trace_span", "trace_id", "span_id"),  # Trace correlation
     )
+
+
+# Migration 003 adds this view for Grafana. PostgreSQL will not drop the table while it exists.
+event.listen(
+    Decision.__table__,
+    "before_drop",
+    DDL("DROP VIEW IF EXISTS decision_logs").execute_if(dialect="postgresql"),
+)

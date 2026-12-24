@@ -170,7 +170,7 @@
           "group": [],
           "metricColumn": "none",
           "rawQuery": true,
-          "rawSql": "SELECT \n  time_bucket('5 minutes', timestamp) AS time,\n  tool_name,\n  COUNT(*) as count\nFROM decision_logs\nWHERE $__timeFilter(timestamp)\n  AND decision = 'deny'\nGROUP BY time, tool_name\nORDER BY time, count DESC",
+          "rawSql": "SELECT \n  date_bin('5 minutes', timestamp, TIMESTAMP '2000-01-01') AS time,\n  tool_name,\n  COUNT(*) as count\nFROM decision_logs\nWHERE $__timeFilter(timestamp)\n  AND decision = 'deny'\nGROUP BY time, tool_name\nORDER BY time, count DESC",
           "refId": "A"
         }
       ],
@@ -417,7 +417,7 @@
           "group": [],
           "metricColumn": "none",
           "rawQuery": true,
-          "rawSql": "SELECT \n  time_bucket('1 minute', timestamp) AS time,\n  AVG(llama_guard_score) as llama_guard_score,\n  AVG(shieldgemma_score) as shieldgemma_score\nFROM decision_logs\nWHERE $__timeFilter(timestamp)\n  AND (llama_guard_score IS NOT NULL OR shieldgemma_score IS NOT NULL)\nGROUP BY time\nORDER BY time",
+          "rawSql": "SELECT \n  date_bin('1 minute', timestamp, TIMESTAMP '2000-01-01') AS time,\n  AVG(llama_guard_score) as llama_guard_score,\n  AVG(shieldgemma_score) as shieldgemma_score\nFROM decision_logs\nWHERE $__timeFilter(timestamp)\n  AND (llama_guard_score IS NOT NULL OR shieldgemma_score IS NOT NULL)\nGROUP BY time\nORDER BY time",
           "refId": "A"
         }
       ],
@@ -549,7 +549,7 @@
           "group": [],
           "metricColumn": "none",
           "rawQuery": true,
-          "rawSql": "SELECT \n  time_bucket('1 minute', timestamp) AS time,\n  decision,\n  COUNT(*) as count\nFROM decision_logs\nWHERE $__timeFilter(timestamp)\nGROUP BY time, decision\nORDER BY time",
+          "rawSql": "SELECT \n  date_bin('1 minute', timestamp, TIMESTAMP '2000-01-01') AS time,\n  decision,\n  COUNT(*) as count\nFROM decision_logs\nWHERE $__timeFilter(timestamp)\nGROUP BY time, decision\nORDER BY time",
           "refId": "A"
         }
       ],
@@ -824,7 +824,7 @@
           "group": [],
           "metricColumn": "none",
           "rawQuery": true,
-          "rawSql": "SELECT \n  timestamp,\n  agent_id,\n  tool_name,\n  decision,\n  llama_guard_score,\n  shieldgemma_score,\n  rules_hit,\n  is_attack\nFROM decision_logs\nWHERE timestamp > NOW() - INTERVAL '10 minutes'\n  AND decision = 'deny'\nORDER BY timestamp DESC\nLIMIT 50",
+          "rawSql": "SELECT \n  timestamp,\n  agent_id,\n  tool_name,\n  decision,\n  llama_guard_score,\n  shieldgemma_score,\n  rules_hit\nFROM decision_logs\nWHERE timestamp > NOW() - INTERVAL '10 minutes'\n  AND decision = 'deny'\nORDER BY timestamp DESC\nLIMIT 50",
           "refId": "A"
         }
       ],

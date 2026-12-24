@@ -59,11 +59,3 @@ policies:
         group_interval: 10m
         repeat_interval: 12h
         continue: false
-
-# Alert rules are loaded from separate files
-groups:
-  - orgId: 1
-    name: Safety-Proxy SLO Alerts
-    folder: Alerts
-    interval: 1m
-    rules: []
