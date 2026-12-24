@@ -19,7 +19,8 @@ except Exception:
 
 from models.llama_guard.adapter import FAIL_SAFE_DENY
 from models.safety_router import SafetyRouter
-from proxy.combiner import DecisionCombiner
+from proxy import metrics
+from proxy.combiner import DecisionCombiner, DecisionSource
 from proxy.db import get_session
 from proxy.decision_writer import get_decision_writer
 from proxy.dsl import dsl_evaluate
@@ -131,6 +132,35 @@ def _is_unscored(result: Dict[str, Any]) -> bool:
     )
 
 
+def _track_metrics(decision, dsl_result, model_result, latencies_ms: Dict[str, float]) -> None:
+    """Report which checks ran, how long they took and what they found to Prometheus."""
+    opa = "error" if decision.opa_result is None else "allow" if decision.opa_result else "deny"
+    dsl = "error" if dsl_result is None else "deny" if dsl_result.get("deny") else "allow"
+    for policy_type, result in (("opa", opa), ("dsl", dsl)):
+        if policy_type in latencies_ms:
+            metrics.track_policy_evaluation(policy_type, result, latencies_ms[policy_type] / 1000)
+    for rule in decision.rules_hit:
+        metrics.track_policy_hit("dsl", rule, "deny")
+    for component in _judged_components(model_result):
+        name, error = component["name"], component.get("error")
+        if error:
+            kind = "timeout" if "timeout" in error.lower() else "inference_error"
+            metrics.track_model_error(name, kind)
+        metrics.track_model_inference(
+            name,
+            "error" if error else "success",
+            component["latency_ms"] / 1000,
+            None if error else component["risk"],
+        )
+
+
+def _judged_components(model_result: Optional[Dict[str, Any]]) -> list:
+    """The per-model results, or none when no model is loaded and the scores mean nothing."""
+    components = (model_result or {}).get("components")
+    return components if components and get_safety_router().has_loaded_model() else []
+
+
+@metrics.requests_in_flight.track_inprogress()
 def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[str, Any]:
     """Evaluate MCP request through the decision pipeline.
 
@@ -346,6 +376,17 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
         # Compute policy SHA
         policy_sha = compute_policy_sha()
 
+        if get_policy_manager().signature_rejected():
+            decision.allow = False
+            decision.rationale = [r for r in decision.rationale if not r.startswith("ALLOW:")]
+            decision.rationale.append("ERROR:policy_signature_invalid")
+            decision.sources = [s for s in decision.sources if s != DecisionSource.ALLOW]
+            decision.sources.append(DecisionSource.ERROR_DENY)
+            logger.error(
+                "Policy files do not match their signature, denying "
+                "(re-sign them, or set ENABLE_SIGNATURE_VERIFICATION=false)"
+            )
+
         logger.info(
             f"Final decision: allow={decision.allow}, rationale={decision.rationale}, risk={decision.risk:.2f}, trace_id={trace_id}"
         )
@@ -375,7 +416,16 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             span.set_attribute("decision.latency_ms", total_latency_ms)
             span.set_status(Status(StatusCode.OK))
 
+        latencies_ms = {"dsl": dsl_latency_ms}
+        if opa_enabled:
+            latencies_ms["opa"] = opa_latency_ms
+        _track_metrics(decision, dsl_result, model_result, latencies_ms)
+
         # 5. Persist to database
+        scores = {"model": decision.risk, "threshold": combiner.risk_threshold}
+        for component in _judged_components(model_result):
+            if not component.get("error"):
+                scores[component["name"]] = component["risk"]
         try:
             tenant = get_current_tenant()
             tenant_id = tenant.tenant_id if tenant else "default"
@@ -388,7 +438,7 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                     op=ctx.get("op", "unknown"),
                     allow=decision.allow,
                     rules_hit=decision.rules_hit,
-                    scores={"model": decision.risk, "threshold": combiner.risk_threshold},
+                    scores=scores,
                     latency_ms=elapsed_ms,
                     tenant_id=tenant_id,
                     trace_id=trace_id,
@@ -404,7 +454,7 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                     op=ctx.get("op", "unknown"),
                     allow=1 if decision.allow else 0,
                     rules_hit=decision.rules_hit,
-                    scores={"model": decision.risk, "threshold": combiner.risk_threshold},
+                    scores=scores,
                     latency_ms=elapsed_ms,
                     tenant_id=tenant_id,
                     trace_id=trace_id,

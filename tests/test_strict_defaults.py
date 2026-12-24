@@ -3,10 +3,13 @@
 Runs the real app over HTTP with its real configuration. No model weights are present.
 """
 
+import base64
+import json
 import subprocess
 import sys
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import proxy.combiner
 import proxy.decision_engine as engine
@@ -182,3 +185,34 @@ def test_model_settings_are_read(monkeypatch):
     router = engine.get_safety_router()
     assert (router.llama_guard.model_path, router.llama_guard.device) == ("/models/guard", "mps")
     assert router.shieldgemma is None
+
+
+def test_unsigned_or_changed_policies_deny_when_signing_is_configured(post, tmp_path):
+    """docs/POLICY_SIGNING.md: a bundle that does not verify is rejected."""
+    key = Ed25519PrivateKey.generate()
+    private = base64.b64encode(key.private_bytes_raw()).decode()
+    public = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    signed = {
+        **POLICY_ONLY,
+        "SIGN_PUBLIC_KEY": public,
+        "SIGNATURE_PATH": str(tmp_path / "signature.json"),
+    }
+    call = FLAT % ("reader", "read_file")
+
+    def allowed(**env):
+        return json.loads(post(call, **env)[1])["allow"]
+
+    assert allowed(**signed) is False
+    assert "ERROR:policy_signature_invalid" in post(call, **signed)[1]
+
+    subprocess.run(
+        [sys.executable, "scripts/sign_policy.py", "--output", str(tmp_path)],
+        env={"PATH": "/usr/bin:/bin", "SIGN_PRIVATE_KEY": private},
+        check=True,
+    )
+    assert allowed(**signed) is True
+
+    # An unreadable key must not count as "signing is off", unless that is asked for
+    bad_key = {**signed, "SIGN_PUBLIC_KEY": "garbage"}
+    assert allowed(**bad_key) is False
+    assert allowed(**bad_key, ENABLE_SIGNATURE_VERIFICATION="false") is True

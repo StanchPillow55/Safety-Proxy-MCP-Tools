@@ -155,6 +155,13 @@ class PolicyManager:
         # Signature verification
         self._public_key = self._load_public_key() if enable_signature_verification else None
         self._signature_verified = False
+        # A key that cannot be read must not silently switch verification off
+        self._key_unusable = (
+            enable_signature_verification
+            and bool(os.getenv("SIGN_PUBLIC_KEY"))
+            and self._public_key is None
+        )
+        self._signature_failed = False
 
         # Audit logging
         self.audit_log = PolicyAuditLog()
@@ -389,7 +396,8 @@ class PolicyManager:
                 bundle_hash = self._compute_bundle_hash(rego_files, dsl_files)
 
                 # Verify signature
-                if not self._verify_signature(bundle_hash):
+                self._signature_failed = not self._verify_signature(bundle_hash)
+                if self._signature_failed:
                     error_msg = f"Policy bundle signature verification failed for hash {bundle_hash[:16]}..."
                     logger.error(error_msg)
 
@@ -501,6 +509,11 @@ class PolicyManager:
 
         return hasher.hexdigest()
 
+    def signature_rejected(self) -> bool:
+        """True if signing is configured and the policies on disk did not verify."""
+        with self._lock:
+            return self._key_unusable or self._signature_failed
+
     def get_bundle_hash(self) -> str:
         """Get current bundle hash."""
         with self._lock:
@@ -590,5 +603,9 @@ def get_policy_manager() -> PolicyManager:
     """Get or create global policy manager."""
     global _policy_manager
     if _policy_manager is None:
-        _policy_manager = PolicyManager()
+        _policy_manager = PolicyManager(
+            signature_path=os.getenv("SIGNATURE_PATH", "artifacts/policy/signature.json"),
+            enable_signature_verification=os.getenv("ENABLE_SIGNATURE_VERIFICATION", "true").lower()
+            == "true",
+        )
     return _policy_manager

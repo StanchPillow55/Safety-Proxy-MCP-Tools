@@ -373,3 +373,48 @@ class TestMetricsEndpoint:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_a_decision_reports_policies_rules_models_and_scores(monkeypatch, tmp_path):
+    """The metrics that docs/METRICS_AND_AUTOSCALING.md lists come from real decisions."""
+    from types import SimpleNamespace
+
+    import proxy.decision_engine as engine
+
+    saved = {}
+    router = SimpleNamespace(
+        has_loaded_model=lambda: True,
+        score=lambda payload: {
+            "risk": 0.1,
+            "rationale": "max",
+            "components": [
+                {"name": "llama_guard", "risk": 0.1, "latency_ms": 20.0, "error": None},
+                {"name": "shieldgemma", "risk": 0.0, "latency_ms": 0.0, "error": "timeout"},
+            ],
+        },
+    )
+    writer = SimpleNamespace(write_decision=lambda **row: saved.update(row))
+    monkeypatch.setenv("OPA_ENABLED", "true")
+    monkeypatch.setattr(engine, "opa_allow", lambda _: True)
+    monkeypatch.setattr(engine, "get_safety_router", lambda: router)
+    monkeypatch.setattr(engine, "get_decision_writer", lambda: writer)
+
+    engine.evaluate_request(
+        SimpleNamespace(
+            context={"agent_id": "metrics-agent", "tool": "read_file", "op": "read"},
+            input={"path": "/etc/shadow"},
+        )
+    )
+
+    text = get_metrics().decode()
+    for line in (
+        'safety_proxy_policy_duration_seconds_count{policy_type="opa",result="allow"}',
+        'safety_proxy_policy_duration_seconds_count{policy_type="dsl",result="deny"}',
+        'safety_proxy_policy_hits_total{policy_type="dsl",result="deny",rule_name="workspace:system_path"}',
+        'safety_proxy_model_duration_seconds_count{model_name="llama_guard",status="success"}',
+        'safety_proxy_model_errors_total{error_type="timeout",model_name="shieldgemma"}',
+        "safety_proxy_requests_in_flight 0.0",
+    ):
+        assert line in text
+    assert saved["scores"]["llama_guard"] == 0.1
+    assert "shieldgemma" not in saved["scores"]

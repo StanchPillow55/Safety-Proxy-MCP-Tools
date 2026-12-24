@@ -27,6 +27,8 @@ from typing import Dict, List, Optional
 
 import redis
 
+from proxy.metrics import redis_status, track_usage
+
 logger = logging.getLogger(__name__)
 
 
@@ -195,7 +197,8 @@ class UsageTracker:
                 socket_timeout=2,
             )
             self.redis_client.ping()
-            logger.info(f"Redis connected for usage tracking: {self.redis_url}")
+            redis_status.set(1)
+            logger.info("Redis connected for usage tracking")
         except Exception as e:
             logger.error(f"Failed to connect to Redis for usage tracking: {e}")
             self.redis_client = None
@@ -633,7 +636,6 @@ def record_usage(
     Requests refused earlier (rate limit, allowlist, authentication) are not evaluated and
     are not counted, which matches the decision log that reconcile_usage.py compares with.
     """
-    from proxy.metrics import track_usage
 
     tracker = get_usage_tracker()
     if not tracker.enabled:

@@ -269,14 +269,12 @@ jobs:
         run: |
           echo "✍️  Signing policy bundle..."
           
-          # Note: In production, use GitHub secrets for the signing key
-          # For now, we'll create the signature structure
-          
+          # Fails without the POLICY_SIGNING_KEY secret: a release must not claim to be signed
           python scripts/sign_policy.py \
             --rego-dir policies/rego \
             --dsl-dir policies/dsl \
             --output artifacts/policy \
-            --signer "ci-release-${{ github.ref_name }}" || echo "⚠️  Signing script not available, skipping"
+            --signer "ci-release-${{ github.ref_name }}"
           
           echo "✅ Policy bundle signed"
         env:
