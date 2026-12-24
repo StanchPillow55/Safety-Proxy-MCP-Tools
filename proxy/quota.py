@@ -51,7 +51,7 @@ class UsageMetrics:
     policy_evaluations: int = 0
     model_inferences: int = 0
 
-    # Cost metrics (in credits/cents - configurable)
+    # Cost metrics (dollars at the configured prices)
     estimated_cost: Decimal = Decimal("0.00")
 
     def to_dict(self) -> Dict:
@@ -174,7 +174,7 @@ class UsageTracker:
         self.redis_client: Optional[redis.Redis] = None
         self.enabled = os.getenv("USAGE_TRACKING_ENABLED", "true").lower() == "true"
 
-        # Pricing (cents per unit)
+        # Pricing (dollars per unit)
         self.price_per_request = Decimal(
             os.getenv("PRICE_PER_REQUEST", "0.001")
         )  # $0.001 per request
@@ -418,7 +418,7 @@ class UsageTracker:
             usage: Usage metrics
 
         Returns:
-            Estimated cost in cents
+            Estimated cost in dollars, rounded to cents
         """
         cost = Decimal("0.00")
 
@@ -491,6 +491,14 @@ class UsageTracker:
         except Exception as e:
             logger.error(f"Failed to get quota config: {e}")
             return QuotaConfig()
+
+    def get_quota_status(self, tenant_id: str, agent_id: str) -> QuotaStatus:
+        """Get today's usage of an agent against its quota."""
+        today = datetime.utcnow().strftime("%Y-%m-%d")
+        return self._check_quota(
+            self.get_usage(tenant_id, agent_id, today),
+            self.get_quota_config(tenant_id, agent_id),
+        )
 
     def _check_quota(self, usage: UsageMetrics, config: QuotaConfig) -> QuotaStatus:
         """Check quota status and generate warnings.
@@ -609,3 +617,45 @@ def get_usage_tracker() -> UsageTracker:
     if _usage_tracker is None:
         _usage_tracker = UsageTracker()
     return _usage_tracker
+
+
+def record_usage(
+    agent_id: str,
+    decision: str,
+    bytes_in: int,
+    bytes_out: int,
+    latency_ms: int,
+    model_inferences: int,
+    tenant_id: str = "default",
+) -> None:
+    """Count one evaluated request in Redis and Prometheus, and log quota warnings.
+
+    Requests refused earlier (rate limit, allowlist, authentication) are not evaluated and
+    are not counted, which matches the decision log that reconcile_usage.py compares with.
+    """
+    from proxy.metrics import track_usage
+
+    tracker = get_usage_tracker()
+    if not tracker.enabled:
+        return
+
+    status = tracker.track_request(
+        tenant_id=tenant_id,
+        agent_id=agent_id,
+        bytes_in=bytes_in,
+        bytes_out=bytes_out,
+        latency_ms=latency_ms,
+        decision=decision,
+        model_inferences=model_inferences,
+    )
+    track_usage(
+        tenant_id=tenant_id,
+        agent_id=agent_id,
+        decision=decision,
+        bytes_in=bytes_in,
+        bytes_out=bytes_out,
+        latency_seconds=latency_ms / 1000,
+        model_inferences=model_inferences,
+    )
+    for warning in status.warnings:
+        logger.warning(f"Quota for {tenant_id}/{agent_id}: {warning}")

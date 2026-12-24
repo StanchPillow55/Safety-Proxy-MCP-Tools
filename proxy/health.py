@@ -13,6 +13,8 @@ import os
 from datetime import datetime
 from typing import Dict, Optional
 
+from sqlalchemy import text
+
 logger = logging.getLogger(__name__)
 
 
@@ -43,7 +45,7 @@ class HealthChecker:
 
             db = get_session()
             # Execute simple query
-            result = db.execute("SELECT 1 as health_check")
+            result = db.execute(text("SELECT 1 as health_check"))
             row = result.fetchone()
 
             # Check if we got expected result
@@ -82,7 +84,7 @@ class HealthChecker:
 
         start = datetime.utcnow()
         try:
-            from proxy.opa_client import opa_allow
+            from proxy.opa_client import opa_allow, opa_reachable
 
             # Test with simple payload
             test_payload = {
@@ -98,6 +100,14 @@ class HealthChecker:
             result = opa_allow(test_payload)
 
             latency_ms = int((datetime.utcnow() - start).total_seconds() * 1000)
+
+            # opa_allow also answers False when OPA cannot be reached, so tell those apart
+            if result is False and not opa_reachable():
+                return {
+                    "status": "unhealthy",
+                    "healthy": False,
+                    "error": "OPA is not reachable, so every request is denied",
+                }
 
             # If we got a response (even if deny), OPA is working
             if result is not None:
@@ -132,14 +142,20 @@ class HealthChecker:
 
         start = datetime.utcnow()
         try:
-            from models.safety_router import SafetyRouter
+            from proxy.decision_engine import FAIL_SAFE_DENY, get_safety_router
 
-            # Get or create router
-            router = SafetyRouter(
-                enable_llama_guard=True,
-                enable_shieldgemma=True,
-                shieldgemma_fallback_to_llama=True,
-            )
+            # The router that serves requests, so this reports what they will meet
+            router = get_safety_router()
+            if not router.has_loaded_model():
+                return {
+                    "status": "degraded",
+                    "healthy": True,
+                    "warning": (
+                        "No safety model loaded, so every request is denied"
+                        if FAIL_SAFE_DENY
+                        else "No safety model loaded, policies alone decide (FAIL_SAFE_DENY=false)"
+                    ),
+                }
 
             # Test with simple payload
             test_payload = {

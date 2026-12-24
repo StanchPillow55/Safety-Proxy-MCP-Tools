@@ -367,7 +367,13 @@ class SafetyRouter:
 
     def has_loaded_model(self) -> bool:
         """Whether at least one enabled model is loaded and can judge input."""
-        return any(a is not None and a.is_loaded() for a in (self.llama_guard, self.shieldgemma))
+        return self.loaded_model_count() > 0
+
+    def loaded_model_count(self) -> int:
+        """How many models judge each request."""
+        return sum(
+            1 for a in (self.llama_guard, self.shieldgemma) if a is not None and a.is_loaded()
+        )
 
     def load_models(self) -> None:
         """Load all configured model adapters. A model that fails to load is logged."""

@@ -154,6 +154,10 @@ class TestDatabaseHealthCheck:
             assert "latency_ms" in result
             mock_db.close.assert_called_once()
 
+    def test_database_check_against_a_real_database(self, health_checker):
+        """The query itself must be valid, which a mocked session cannot show."""
+        assert health_checker.check_database()["status"] == "healthy"
+
     def test_database_check_unhealthy(self, health_checker):
         """Test database check returns unhealthy when DB is not accessible."""
         with patch("proxy.db.get_session") as mock_get_session:
@@ -203,6 +207,13 @@ class TestOPAHealthCheck:
             assert result["healthy"] is False
             assert "error" in result
 
+    def test_opa_check_unreachable(self, health_checker, monkeypatch):
+        """opa_allow answers False both for a deny and for no server at all."""
+        monkeypatch.setattr("proxy.opa_client.OPA_URL", "http://127.0.0.1:9")
+        result = health_checker.check_opa()
+        assert result["healthy"] is False
+        assert "not reachable" in result["error"]
+
     def test_opa_check_returns_none(self, health_checker):
         """Test OPA check when OPA returns None."""
         with patch("proxy.opa_client.opa_allow") as mock_opa_allow:
@@ -228,7 +239,7 @@ class TestModelsHealthCheck:
 
     def test_models_check_healthy(self, health_checker):
         """Test models check returns healthy when models are accessible."""
-        with patch("models.safety_router.SafetyRouter") as mock_router_class:
+        with patch("proxy.decision_engine.get_safety_router") as mock_get_router:
             # Mock successful model response
             mock_router = Mock()
             mock_router.score.return_value = {
@@ -236,7 +247,7 @@ class TestModelsHealthCheck:
                 "rationale": ["test"],
                 "model_used": "llama_guard",
             }
-            mock_router_class.return_value = mock_router
+            mock_get_router.return_value = mock_router
 
             result = health_checker.check_models()
 
@@ -247,15 +258,22 @@ class TestModelsHealthCheck:
 
     def test_models_check_degraded(self, health_checker):
         """Test models check returns degraded when models unavailable."""
-        with patch("models.safety_router.SafetyRouter") as mock_router_class:
+        with patch("proxy.decision_engine.get_safety_router") as mock_get_router:
             # Mock model error
-            mock_router_class.side_effect = Exception("Models not loaded")
+            mock_get_router.side_effect = Exception("Models not loaded")
 
             result = health_checker.check_models()
 
             assert result["status"] == "degraded"
             assert result["healthy"] is True  # Models are optional
             assert "warning" in result
+
+    def test_models_check_not_loaded(self, health_checker):
+        """A router without a loaded model is not "healthy": it denies everything."""
+        result = health_checker.check_models()
+
+        assert result["status"] == "degraded"
+        assert "No safety model loaded" in result["warning"]
 
     def test_models_check_disabled(self, health_checker, monkeypatch):
         """Test models check when disabled."""

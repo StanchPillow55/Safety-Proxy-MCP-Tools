@@ -1,20 +1,24 @@
 # app/main.py
 """FastAPI Proxy - MCP Safety Proxy with OPA, DSL, and Model integration."""
 
+import json
 import logging
 import time
+from datetime import date
+from decimal import Decimal
 from typing import Any, List, Optional, Union
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, validator
 
 from proxy.config import get_limits_config
 from proxy.db import init_db
-from proxy.decision_engine import evaluate_request, load_models_if_configured
+from proxy.decision_engine import evaluate_request, get_safety_router, load_models_if_configured
 from proxy.metrics import get_content_type, get_metrics, init_metrics, track_request
 from proxy.middleware.auth import AuthMiddleware, User, get_current_user, require_role
 from proxy.middleware.limits import LimitsMiddleware, tool_denied_response
+from proxy.quota import QuotaConfig, UsageTracker, get_usage_tracker, record_usage
 from proxy.telemetry import init_otel, tracer
 
 logger = logging.getLogger(__name__)
@@ -204,6 +208,7 @@ def internal_db_info():
 async def mcp_call(
     payload: Union[MCPCallIn, MCPRequestV1],
     request: Request,
+    background_tasks: BackgroundTasks,
     user: Optional[User] = Depends(get_current_user),
 ):
     """
@@ -357,7 +362,7 @@ async def mcp_call(
                 error_category = "POLICY_ERROR"
 
         decision_str = "allow" if dec["allow"] else "deny"
-        return {
+        result = {
             "allow": dec["allow"],
             "decision": decision_str,
             "rationale": dec["rationale"],
@@ -372,6 +377,17 @@ async def mcp_call(
             "error_category": error_category,
             "error_message": dec.get("error_message"),
         }
+        # After the response is sent, so a slow Redis does not delay the decision
+        background_tasks.add_task(
+            record_usage,
+            agent_id=call_in.context.agent_id,
+            decision=decision_str,
+            bytes_in=len(await request.body()),
+            bytes_out=len(json.dumps(result)),
+            latency_ms=latency_ms,
+            model_inferences=get_safety_router().loaded_model_count(),
+        )
+        return result
 
     except HTTPException:
         raise
@@ -748,6 +764,64 @@ async def policy_test(request: Request, user: User = Depends(get_current_user)):
         return JSONResponse(
             status_code=500, content={"error": "Policy test failed", "message": str(e)}
         )
+
+
+@app.get("/admin/usage/report")
+@require_role("admin")
+async def usage_report(
+    request: Request,
+    tenant_id: str = "default",
+    agent_id: str = "",
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    user: User = Depends(get_current_user),
+):
+    """Usage of one agent over a date range (default: this month so far)."""
+    if not agent_id:
+        raise HTTPException(status_code=400, detail="agent_id is required")
+    return _usage_tracker_or_503().generate_usage_report(tenant_id, agent_id, start_date, end_date)
+
+
+class QuotaIn(BaseModel):
+    """Daily quota for one agent. A limit left out is not checked."""
+
+    tenant_id: str = "default"
+    agent_id: str
+    max_requests_per_day: Optional[int] = Field(None, gt=0)
+    max_bytes_per_day: Optional[int] = Field(None, gt=0)
+    max_cost_per_day: Optional[Decimal] = Field(None, gt=0)
+    warning_threshold_pct: int = Field(80, ge=1, le=100)
+    critical_threshold_pct: int = Field(90, ge=1, le=100)
+
+
+@app.post("/admin/usage/quota")
+@require_role("admin")
+async def set_quota(quota: QuotaIn, request: Request, user: User = Depends(get_current_user)):
+    """Set an agent's soft quota. Exceeding it logs a warning; requests are not blocked."""
+    config = QuotaConfig(**quota.model_dump(exclude={"tenant_id", "agent_id"}))
+    tracker = _usage_tracker_or_503()
+    tracker.set_quota_config(quota.tenant_id, quota.agent_id, config)
+    return tracker.get_quota_config(quota.tenant_id, quota.agent_id).to_dict()
+
+
+@app.get("/admin/usage/quota/status")
+@require_role("admin")
+async def quota_status(
+    request: Request,
+    agent_id: str,
+    tenant_id: str = "default",
+    user: User = Depends(get_current_user),
+):
+    """Today's usage of one agent against its quota."""
+    return _usage_tracker_or_503().get_quota_status(tenant_id, agent_id).to_dict()
+
+
+def _usage_tracker_or_503() -> UsageTracker:
+    """The usage tracker, or 503: without Redis every figure would read as zero."""
+    tracker = get_usage_tracker()
+    if not tracker.enabled:
+        raise HTTPException(status_code=503, detail="Usage tracking is off or Redis is unavailable")
+    return tracker
 
 
 @app.exception_handler(Exception)
