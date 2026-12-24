@@ -8,7 +8,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE_NAME: stanchpillow55/safety-proxy-mcp-tools  # image names must be lower case
 
 jobs:
   build-and-release:
@@ -174,8 +174,8 @@ jobs:
         
         # Verify the signature
         cosign verify \
-          --certificate-identity-regexp=".*" \
-          --certificate-oidc-issuer-regexp=".*" \
+          --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
+          --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
           ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${DIGEST}
         
         echo "✅ Signature verified"
@@ -280,8 +280,8 @@ jobs:
           
           ```bash
           cosign verify \
-            --certificate-identity-regexp=".*" \
-            --certificate-oidc-issuer-regexp=".*" \
+            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           ```
           

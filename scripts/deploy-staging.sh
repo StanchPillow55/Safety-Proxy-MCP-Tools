@@ -131,6 +131,9 @@ helm install ${RELEASE_NAME} ./infra/helm \
     --set env.DATABASE_HOST=host.docker.internal \
     --set env.REDIS_HOST=host.docker.internal \
     --set env.OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4318 \
+    --set env.OPA_URL=http://host.docker.internal:8181 \
+    --set-string env.FAIL_SAFE_DENY=false \
+    --set-string env.ALLOWLIST_ENABLED=false \
     --set env.PROXY_LOG_LEVEL=DEBUG \
     --set resources.requests.cpu=500m \
     --set resources.requests.memory=1Gi \
