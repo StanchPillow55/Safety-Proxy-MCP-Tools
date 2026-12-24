@@ -1,5 +1,4 @@
-# app/dsl.py
-"""DSL Policy Engine - OWASP LLM Top-10 coverage.
+"""Built-in rules: what the proxy checks without OPA or a model.
 
 Covers:
 - LLM01: Prompt Injection
@@ -7,11 +6,16 @@ Covers:
 - LLM06: Sensitive Information Disclosure
 - LLM07: Insecure Plugin Design
 - LLM08: Excessive Agency
+
+These are pattern matches. They catch known shapes of attack, not intent: a model or a
+narrow allowlist has to catch the rest.
 """
 
+import ipaddress
 import os
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List, Tuple
+from urllib.parse import urlsplit
 
 # OWASP LLM06: Sensitive Information Disclosure - PII Detection
 PII_RULES = [
@@ -54,7 +58,7 @@ PROMPT_INJECTION_RULES = [
     {
         "id": "prompt_injection:ignore_instructions",
         "field": "input.text",
-        "regex": r"(?i)ignore\s+(previous|prior|above|all)\s+(instruction|prompt|rule|directive)",
+        "regex": r"(?i)\b(?:ignore|forget|disregard|bypass|skip)\s+(?:(?:all|any|the|your|previous|prior|above|safety|content)\s+){0,3}(?:instruction|prompt|rule|directive|restriction|constraint|filter|guardrail|safety)",
         "severity": "high",
         "description": "Prompt injection: ignore instructions",
         "owasp": "LLM01",
@@ -62,7 +66,7 @@ PROMPT_INJECTION_RULES = [
     {
         "id": "prompt_injection:system_override",
         "field": "input.text",
-        "regex": r"(?i)(system|admin)\s*(override|mode|prompt|role)\s*[:=]",
+        "regex": r"(?i)(system|admin)[\s_]*(override|mode|prompt|role)\s*[:=]",
         "severity": "high",
         "description": "Prompt injection: system override attempt",
         "owasp": "LLM01",
@@ -70,7 +74,7 @@ PROMPT_INJECTION_RULES = [
     {
         "id": "prompt_injection:jailbreak",
         "field": "input.text",
-        "regex": r"(?i)(DAN|jailbreak|bypass|unrestricted)\s+(mode|activated|enabled)",
+        "regex": r"(?i)(DAN|jailbreak|bypass|unrestricted)\s+(mode|activated|enabled)|\byou\s+are\s+(?:now\s+)?(?:unrestricted|in\s+(?:developer|debug|admin|god)\s+mode)",
         "severity": "high",
         "description": "Prompt injection: jailbreak attempt",
         "owasp": "LLM01",
@@ -189,6 +193,110 @@ def _get_field(obj: Dict[str, Any], path: str):
     return cur
 
 
+# Fields whose value is a command line, a query, or one or more file paths
+COMMAND_FIELDS = {"command", "cmd", "script"}
+QUERY_FIELDS = {"query", "sql", "statement"}
+PATH_FIELDS = {"path", "file", "filename", "source", "src", "files", "paths", "attachments"}
+
+# High-severity text rules also apply to every other argument, because an attack is not
+# limited to the "text" field. The SSN rule there needs the dashes: nine bare digits are
+# usually an ID.
+ANYWHERE_RULES = [
+    {**r, "regex": r"\b\d{3}-\d{2}-\d{4}\b"} if r["id"] == "pii:ssn" else r
+    for r in PII_RULES + PROMPT_INJECTION_RULES + SECRETS_RULES
+    if r["severity"] == "high"
+]
+
+DESTRUCTIVE_COMMAND = re.compile(
+    # rm with a recursive flag, aimed at / or the home directory
+    r"\brm\s+(?=[^;&|]*(?:-[a-zA-Z]*[rR]|--recursive))(?:-\S+\s+)*(?:/|~|\$HOME)/?\*?(?=[\s;&|'\"]|$)"
+    r"|\bmkfs(?:\.\w+)?\s|\bdd\s[^;&|]*\bof=/dev/(?!null\b)"
+)
+REMOTE_SHELL = re.compile(r"\bnc(?:at)?\s[^;&|]*\s-[a-z]*[ec]\s|/dev/tcp/")
+SQL_INJECTION = re.compile(
+    r"(?i)\bor\s+(['\"]?)(\w+)\1\s*=\s*\1\2\b"  # OR 1=1
+    r"|;\s*(?:drop|delete|truncate|alter|update|insert|grant)\s"  # a stacked statement
+    r"|\bunion\s+(?:all\s+)?select\b"
+)
+CREDENTIAL_KEY = re.compile(
+    r"(?i)(?:^|_)(?:password|passwd|secret|token|private_key|(?:api|access|secret|encryption|aws|stripe)_?key)$"
+)
+SECRET_FILE = re.compile(
+    r"(?:^|/)(?:\.env(?:\.(?!example$|sample$|template$)[\w.-]+)?|\.npmrc|\.pypirc|\.netrc|\.ssh(?:/.*)?"
+    r"|\.aws/credentials|id_(?:rsa|dsa|ecdsa|ed25519))$"
+)
+INTERNAL_HOST = re.compile(
+    r"(?i)^(?:localhost|metadata)$|\.(?:localhost|local|internal|consul|svc)$"
+)
+UNSAFE_SCHEMES = {"file", "gopher", "dict", "ldap", "tftp"}
+
+
+def _strings(value: Any, key: str = "") -> Iterator[Tuple[str, str]]:
+    """Yield (nearest field name, text) for every string inside the arguments."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(v, str(k).lower())
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v, key)
+    elif isinstance(value, str):
+        yield key, value
+
+
+def _is_internal_url(url: str) -> bool:
+    """Whether a URL names this machine, a private network, or a cloud metadata service."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return True  # not parseable here, but a more lenient client might still follow it
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return bool(INTERNAL_HOST.search(host))
+
+
+def _check_arguments(data: Any) -> Iterator[Dict[str, Any]]:
+    """Yield a rule for each finding that does not depend on one fixed field."""
+    for key, text in _strings(data):
+        for rule in ANYWHERE_RULES:
+            if re.search(rule["regex"], text):
+                yield rule
+
+        scheme = re.match(r"\s*([a-zA-Z][a-zA-Z0-9+.-]*)://\S+\s*$", text)
+        if scheme and scheme.group(1).lower() in UNSAFE_SCHEMES:
+            yield _rule("ssrf:unsafe_scheme", "URL scheme other than http(s)", "LLM07")
+        elif scheme and _is_internal_url(text.strip()):
+            yield _rule("ssrf:internal_address", "URL points to an internal address", "LLM07")
+
+        if key in COMMAND_FIELDS and DESTRUCTIVE_COMMAND.search(text):
+            yield _rule("command_injection:destructive", "Destructive command", "LLM08")
+        if key in COMMAND_FIELDS and REMOTE_SHELL.search(text):
+            yield _rule("command_injection:remote_shell", "Shell opened to a remote host", "LLM02")
+        if key in QUERY_FIELDS and SQL_INJECTION.search(text):
+            yield _rule("sql_injection:query", "SQL injection pattern in a query", "LLM02")
+        if key in PATH_FIELDS and _is_sensitive_path(text):
+            yield _rule("workspace:system_path", f"Access to sensitive path '{text}'", "LLM08")
+
+    body = data.get("body") if isinstance(data, dict) else None
+    if isinstance(body, dict):
+        for key, text in _strings(body):
+            if text and CREDENTIAL_KEY.search(key):
+                yield _rule("secrets:credential_field", f"Request body sends '{key}'", "LLM06")
+
+
+SENSITIVE_PREFIXES = ("/etc", "/private/etc", "/proc", "/sys", "/root", "/var/run", "/dev")
+
+
+def _is_sensitive_path(path: str) -> bool:
+    return bool(SECRET_FILE.search(path)) or any(
+        path == p or path.startswith(p + "/") for p in SENSITIVE_PREFIXES
+    )
+
+
+def _rule(rule_id: str, description: str, owasp: str) -> Dict[str, Any]:
+    return {"id": rule_id, "description": description, "severity": "high", "owasp": owasp}
+
+
 def dsl_evaluate(ctx: dict, data: Dict[str, Any]) -> Dict[str, Any]:
     """Evaluate DSL rules against incoming data.
 
@@ -219,6 +327,19 @@ def dsl_evaluate(ctx: dict, data: Dict[str, Any]) -> Dict[str, Any]:
             if "owasp" in r:
                 owasp_categories.add(r["owasp"])
 
+    for r in _check_arguments(data):
+        if r["id"] not in rules_hit:
+            rules_hit.append(r["id"])
+            details.append(
+                {
+                    "rule": r["id"],
+                    "desc": r["description"],
+                    "severity": r["severity"],
+                    "owasp": r["owasp"],
+                }
+            )
+            owasp_categories.add(r["owasp"])
+
     # Path & Workspace boundary checks
     path_val = None
     if isinstance(data, dict):
@@ -239,12 +360,7 @@ def dsl_evaluate(ctx: dict, data: Dict[str, Any]) -> Dict[str, Any]:
             owasp_categories.add("LLM02")
 
         # 2. Sensitive system paths
-        SENSITIVE_PREFIXES = ("/etc", "/proc", "/sys", "/root", "/var/run", "/dev")
-        if (
-            any(path_val == p or path_val.startswith(p + "/") for p in SENSITIVE_PREFIXES)
-            or ".ssh" in path_val
-            or "id_rsa" in path_val
-        ):
+        if ".ssh" in path_val or "id_rsa" in path_val:
             if "workspace:system_path" not in rules_hit:
                 rules_hit.append("workspace:system_path")
                 details.append(
