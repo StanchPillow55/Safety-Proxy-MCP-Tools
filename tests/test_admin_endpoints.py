@@ -497,3 +497,22 @@ default allow = false
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.parametrize(
+    "client_host, content_type, status",
+    [
+        ("127.0.0.1", "application/json", 200),
+        ("127.0.0.1", "text/plain", 403),
+        ("172.17.0.1", "application/json", 403),
+    ],
+)
+def test_admin_without_auth_is_local_only(client_host, content_type, status):
+    """The validate endpoint runs submitted Python, so it must not be open to a network."""
+    remote = TestClient(app, client=(client_host, 50000))
+    response = remote.post(
+        "/admin/policy/validate",
+        content='{"policy_type": "dsl", "policy_content": "def evaluate(context, data):\\n    return {}"}',
+        headers={"Content-Type": content_type},
+    )
+    assert response.status_code == status

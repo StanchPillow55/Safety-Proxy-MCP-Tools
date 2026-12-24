@@ -207,6 +207,27 @@ def internal_db_info():
     return {"database_url": get_database_url(), "tables_created": has_table("decisions")}
 
 
+def admin_access(request: Request):
+    """Without authentication, admin endpoints answer only to this machine.
+
+    /admin/policy/validate runs the Python it is given. The content type rule stops a web page
+    open in a local browser, which can only send JSON after a CORS check the proxy refuses.
+    """
+    from proxy.middleware.auth import auth_config
+
+    if auth_config.enabled:
+        return  # require_role checks the token
+    host = request.client.host if request.client else ""
+    is_local = host in ("127.0.0.1", "::1", "testclient")
+    content_type = request.headers.get("content-type", "").split(";")[0].strip()
+    if not is_local or (request.method == "POST" and content_type != "application/json"):
+        logger.warning(f"Refused {request.url.path} from {host}: authentication is off")
+        raise HTTPException(
+            status_code=403,
+            detail="Admin endpoints need AUTH_ENABLED=true, or a local JSON request",
+        )
+
+
 @app.post("/v1/invoke", response_model=DecisionOut)
 @app.post("/mcp/call", response_model=DecisionOut)
 async def mcp_call(
@@ -448,7 +469,7 @@ async def mcp_call(
         )
 
 
-@app.post("/admin/policy/validate")
+@app.post("/admin/policy/validate", dependencies=[Depends(admin_access)])
 @require_role("admin")
 async def policy_validate(request: Request, user: User = Depends(get_current_user)):
     """
@@ -597,7 +618,7 @@ async def policy_validate(request: Request, user: User = Depends(get_current_use
         )
 
 
-@app.post("/admin/policy/test")
+@app.post("/admin/policy/test", dependencies=[Depends(admin_access)])
 @require_role("admin")
 async def policy_test(request: Request, user: User = Depends(get_current_user)):
     """
@@ -782,7 +803,7 @@ async def policy_test(request: Request, user: User = Depends(get_current_user)):
         )
 
 
-@app.get("/admin/usage/report")
+@app.get("/admin/usage/report", dependencies=[Depends(admin_access)])
 @require_role("admin")
 async def usage_report(
     request: Request,
@@ -810,7 +831,7 @@ class QuotaIn(BaseModel):
     critical_threshold_pct: int = Field(90, ge=1, le=100)
 
 
-@app.post("/admin/usage/quota")
+@app.post("/admin/usage/quota", dependencies=[Depends(admin_access)])
 @require_role("admin")
 async def set_quota(quota: QuotaIn, request: Request, user: User = Depends(get_current_user)):
     """Set an agent's soft quota. Exceeding it logs a warning; requests are not blocked."""
@@ -820,7 +841,7 @@ async def set_quota(quota: QuotaIn, request: Request, user: User = Depends(get_c
     return tracker.get_quota_config(quota.tenant_id, quota.agent_id).to_dict()
 
 
-@app.get("/admin/usage/quota/status")
+@app.get("/admin/usage/quota/status", dependencies=[Depends(admin_access)])
 @require_role("admin")
 async def quota_status(
     request: Request,
