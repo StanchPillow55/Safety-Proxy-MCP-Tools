@@ -188,33 +188,31 @@ class TestRateLimitingIntegration:
         response2 = test_client.post("/mcp/call", json=payload2)
         assert response2.status_code in [200, 500]  # Not rate limited
 
-    def test_redis_failure_failopen(self, test_client, redis_client):
-        """Test that requests succeed when Redis fails (fail-open behavior)."""
-        # Stop Redis temporarily would be ideal, but for now we test the code path
-        # by directly manipulating the middleware's Redis client
+    def test_redis_failure_failopen(self, test_client, redis_client, monkeypatch):
+        """Requests are not rate limited while Redis is failing (fail-open behavior)."""
+        failures = []
 
-        from proxy.config import get_limits_config
+        def fail(self, *args, **kwargs):
+            failures.append(1)
+            raise redis.ConnectionError("Redis is down")
 
-        get_limits_config()
+        def statuses():
+            payload = {
+                "request_id": "test-failopen",
+                "context": {
+                    "agent_id": "test-failopen-agent",
+                    "tool": "read_file",
+                    "op": "read",
+                },
+                "input": {"path": "/test"},
+            }
+            return [test_client.post("/mcp/call", json=payload).status_code for _ in range(10)]
 
-        # This is a unit test style check - in real scenario Redis would be down
-        # The middleware should fail-open and allow requests
-        payload = {
-            "request_id": "test-failopen",
-            "context": {
-                "agent_id": "test-failopen-agent",
-                "tool": "read_file",
-                "op": "read",
-            },
-            "input": {"path": "/test"},
-        }
-
-        # Should succeed even with many requests (fail-open)
-        for i in range(10):
-            payload["request_id"] = f"test-failopen-{i}"
-            response = test_client.post("/mcp/call", json=payload)
-            # Should not be rate limited due to fail-open behavior
-            assert response.status_code != 429 or response.status_code in [200, 500]
+        # Twice the burst of 5: limited while Redis works, not while it fails
+        assert 429 in statuses()
+        monkeypatch.setattr("redis.client.Pipeline.execute", fail)
+        assert 429 not in statuses()
+        assert len(failures) >= 10
 
     def test_redis_key_expiry(self, test_client, redis_client):
         """Test that rate limit keys expire after TTL."""

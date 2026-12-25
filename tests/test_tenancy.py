@@ -734,6 +734,11 @@ tenants:
 
         path = tmp_path / "tenants.yaml"
         path.write_text(self.CONFIG)
+        # These tests share a tenant with a burst of 1, so a running Redis would answer 429
+        monkeypatch.setattr(
+            "proxy.middleware.limits.LimitsMiddleware._check_rate_limit",
+            lambda *args: {"allowed": True},
+        )
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
         monkeypatch.setenv("AGENT_ALLOWLIST_PATH", "tests/fixtures/gateway_allowlist.yaml")
         monkeypatch.setattr(proxy.config, "_limits_config", None)
