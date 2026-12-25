@@ -19,8 +19,7 @@ def render():
 
     st.markdown(
         """
-    Edit and test DSL policies before deployment. Policies are validated and tested 
-    before being applied to the system.
+    Write a policy and run it against test calls.
     """
     )
 
@@ -34,25 +33,19 @@ def render():
     policy_content = st.text_area(
         "Policy Content (Python DSL)",
         height=300,
-        value="""# Example DSL Policy
-def evaluate(envelope):
-    tool = envelope.get("tool", "")
-    args = envelope.get("args", {})
-    
+        value="""# Example DSL policy
+def evaluate(context, data):
+    tool = context.get("tool", "")
+
     # Block SSRF attempts
-    if tool == "http.request":
-        url = args.get("url", "")
-        if "169.254.169.254" in url or "metadata" in url.lower():
-            return {"allow": False, "rule": "deny_ssrf"}
-    
+    if tool == "http.request" and "169.254.169.254" in data.get("url", ""):
+        return {"deny": True, "rules_hit": ["deny_ssrf"]}
+
     # Block system file access
-    if tool in ["delete_file", "fs.write"]:
-        path = args.get("file", "") or args.get("path", "")
-        if path.startswith("/etc/") or path.startswith("/sys/"):
-            return {"allow": False, "rule": "deny_system_files"}
-    
-    # Allow by default
-    return {"allow": True, "rule": "allow_default"}
+    if tool == "delete_file" and data.get("path", "").startswith(("/etc/", "/sys/")):
+        return {"deny": True, "rules_hit": ["deny_system_files"]}
+
+    return {"deny": False, "rules_hit": []}
 """,
         help="Write your policy in Python DSL format",
     )
@@ -70,13 +63,15 @@ def evaluate(envelope):
         value="""[
     {
         "name": "benign_http",
-        "envelope": {"tool": "http.request", "args": {"url": "https://api.example.com/data"}},
-        "expected": {"allow": true}
+        "context": {"tool": "http.request"},
+        "input": {"url": "https://api.example.com/data"},
+        "deny": false
     },
     {
         "name": "ssrf_attack",
-        "envelope": {"tool": "http.request", "args": {"url": "http://169.254.169.254/metadata"}},
-        "expected": {"allow": false}
+        "context": {"tool": "http.request"},
+        "input": {"url": "http://169.254.169.254/metadata"},
+        "deny": true
     }
 ]""",
         help="Define test cases as JSON array",
@@ -106,7 +101,7 @@ def evaluate(envelope):
                         st.success(f"✅ {test_name}: PASSED")
                     else:
                         st.error(f"❌ {test_name}: FAILED")
-                        st.write(f"Expected: {test_result.get('expected')}")
+                        st.write(f"Expected deny: {test_result.get('expected')}")
                         st.write(f"Got: {test_result.get('actual')}")
 
                 # Show stats
@@ -133,30 +128,19 @@ def evaluate(envelope):
     with st.expander("📖 DSL Policy Documentation"):
         st.markdown(
             """
-        ### Policy DSL Format
-        
-        Policies are Python functions that evaluate MCP envelopes:
-        
+        ### Policy format
+
+        A policy is a Python function that receives who is calling what (`context`:
+        `agent_id`, `tool`, `op`) and the tool's arguments (`data`):
+
         ```python
-        def evaluate(envelope):
-            # Access envelope fields
-            tool = envelope.get("tool", "")
-            op = envelope.get("op", "")
-            args = envelope.get("args", {})
-            
-            # Apply rules
-            if <condition>:
-                return {"allow": False, "rule": "deny_rule_name"}
-            
-            # Default allow
-            return {"allow": True, "rule": "allow_default"}
+        def evaluate(context, data):
+            if data.get("path", "").startswith("/etc/"):
+                return {"deny": True, "rules_hit": ["my_rule"]}
+            return {"deny": False, "rules_hit": []}
         ```
-        
-        ### Best Practices
-        
-        - Always return a dictionary with `allow` (bool) and `rule` (str)
-        - Use descriptive rule names
-        - Test thoroughly before deployment
-        - Consider fail-safe defaults
+
+        The proxy runs this code to test it. It does not use it for decisions: to deploy a
+        rule, add it to `proxy/dsl.py` (see `docs/playbooks/add_rule.md`).
         """
         )

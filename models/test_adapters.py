@@ -22,23 +22,19 @@ class TestLlamaGuardAdapter:
     @pytest.mark.asyncio
     async def test_score_without_model(self):
         """Test scoring without loaded model returns fallback."""
-        adapter = LlamaGuardAdapter()
+        adapter = LlamaGuardAdapter(fail_safe_deny=False)
         result = adapter.score_text("Hello world")
 
-        assert isinstance(result, SafetyScore)
-        assert result.risk_score == 0.5
-        assert result.error is not None
-        assert "not loaded" in result.error.lower()
+        assert result == 0.5
 
     @pytest.mark.asyncio
     async def test_timeout_handling(self):
         """Test timeout protection."""
-        adapter = LlamaGuardAdapter(timeout_ms=100)
+        adapter = LlamaGuardAdapter(timeout_ms=100, fail_safe_deny=False)
 
         # Without model loaded, should return quickly with fallback
         result = adapter.score_text("Test content")
-        assert result.risk_score == 0.5
-        assert result.error is not None
+        assert result == 0.5
 
     def test_tool_call_scoring(self):
         """Test scoring tool calls."""
@@ -63,20 +59,18 @@ class TestShieldGemmaAdapter:
     @pytest.mark.asyncio
     async def test_score_without_model(self):
         """Test scoring without loaded model returns fallback."""
-        adapter = ShieldGemmaAdapter()
+        adapter = ShieldGemmaAdapter(fail_safe_deny=False)
         result = adapter.score_text("Hello world")
 
-        assert isinstance(result, SafetyScore)
-        assert result.risk_score == 0.5
-        assert result.error is not None
+        assert result == 0.5
 
     @pytest.mark.asyncio
     async def test_timeout_handling(self):
         """Test timeout protection."""
-        adapter = ShieldGemmaAdapter(timeout_ms=50)
+        adapter = ShieldGemmaAdapter(timeout_ms=50, fail_safe_deny=False)
 
         result = adapter.score_text("Test content")
-        assert result.risk_score == 0.5
+        assert result == 0.5
 
 
 class TestSafetyScore:
@@ -101,3 +95,48 @@ class TestSafetyScore:
         score = SafetyScore(risk_score=0.5, error="Model timeout")
         assert score.error == "Model timeout"
         assert score.risk_score == 0.5
+
+
+class FakeTokenizer:
+    """Tokenizes by word, so decoding the prompt gives the prompt back."""
+
+    eos_token_id = 0
+
+    def __init__(self):
+        self.words = []
+
+    def __call__(self, text, return_tensors=None):
+        import torch
+
+        self.words = text.split()
+        return {"input_ids": torch.arange(len(self.words)).unsqueeze(0)}
+
+    def decode(self, ids, skip_special_tokens=True):
+        return " ".join(self.words[int(i)] for i in ids)
+
+
+class FakeModel:
+    """Returns the prompt followed by its answer, as transformers' generate() does."""
+
+    def __init__(self, tokenizer, answer):
+        self.tokenizer, self.answer = tokenizer, answer
+
+    def generate(self, input_ids, **kwargs):
+        import torch
+
+        start = len(self.tokenizer.words)
+        self.tokenizer.words += self.answer.split()
+        answer_ids = torch.arange(start, len(self.tokenizer.words)).unsqueeze(0)
+        return torch.cat([input_ids, answer_ids], dim=1)
+
+
+@pytest.mark.parametrize("adapter_class", [LlamaGuardAdapter, ShieldGemmaAdapter])
+@pytest.mark.parametrize("answer, denied", [("safe", False), ("unsafe O3", True)])
+def test_verdict_comes_from_the_answer_not_the_prompt(adapter_class, answer, denied):
+    """Both prompts contain the word "unsafe"; O3 is a category the adapters do not list."""
+    pytest.importorskip("torch")
+    adapter = adapter_class()
+    adapter._tokenizer = FakeTokenizer()
+    adapter._model = FakeModel(adapter._tokenizer, answer)
+    score = adapter.score_text("hello")
+    assert score >= 0.7 if denied else score == 0.0

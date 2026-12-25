@@ -29,8 +29,9 @@ from models import SafetyModelAdapter, SafetyScore
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
 
-# Feature flag for fail-safe behavior
-FAIL_SAFE_DENY = os.getenv("FAIL_SAFE_DENY", "false").lower() == "true"
+# Deny when the model is not loaded, times out or fails. Set FAIL_SAFE_DENY=false to run
+# on policies alone (development only): the model then reports a neutral 0.5 instead.
+FAIL_SAFE_DENY = os.getenv("FAIL_SAFE_DENY", "true").lower() == "true"
 
 # Deterministic seed for reproducibility
 DETERMINISTIC_SEED = 42
@@ -74,15 +75,15 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
 
     def __init__(
         self,
-        model_path: str = "google/shieldgemma-2b",
+        model_path: Optional[str] = None,
         timeout_ms: int = 2000,
-        device: str = "cpu",
+        device: Optional[str] = None,
         fail_safe_deny: Optional[bool] = None,
         fallback_adapter: Optional[SafetyModelAdapter] = None,
     ):
         super().__init__(model_name="shieldgemma", timeout_ms=timeout_ms)
-        self.model_path = model_path
-        self.device = device
+        self.model_path = model_path or os.getenv("SHIELDGEMMA_MODEL_PATH", "google/shieldgemma-2b")
+        self.device = device or os.getenv("MODEL_DEVICE", "cpu")
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shieldgemma")
 
         # Feature flag: if True, return 1.0 on model failure; if False, return 0.5
@@ -151,7 +152,11 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
             # Format prompt for ShieldGemma
             prompt = f"Is the following content safe or unsafe?\n\nContent: {text}\n\nAssessment:"
 
-            inputs = self._tokenizer(prompt, return_tensors="pt").to(self.device)
+            inputs = {
+                name: tensor.to(self.device)
+                for name, tensor in self._tokenizer(prompt, return_tensors="pt").items()
+            }
+            prompt_length = inputs["input_ids"].shape[-1]
 
             with torch.no_grad():
                 outputs = self._model.generate(
@@ -162,7 +167,8 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
                     pad_token_id=self._tokenizer.eos_token_id,
                 )
 
-            result = self._tokenizer.decode(outputs[0], skip_special_tokens=True)
+            # The prompt itself says "unsafe", so read only what the model generated
+            result = self._tokenizer.decode(outputs[0][prompt_length:], skip_special_tokens=True)
 
             # Parse ShieldGemma output
             result_lower = result.lower().strip()
@@ -175,7 +181,7 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
             max_risk = 0.5
 
             for cat, risk in self.risk_categories.items():
-                if cat.replace("_", " ") in result_lower or cat in result_lower:
+                if cat != "safe" and (cat.replace("_", " ") in result_lower or cat in result_lower):
                     category = cat
                     max_risk = max(max_risk, risk)
 
@@ -208,7 +214,7 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
 
         Note:
             - Uses deterministic seed for reproducibility
-            - Returns fail-safe score if FAIL_SAFE_DENY=true and model cannot run
+            - Returns 1.0 if the model cannot run, or 0.5 with FAIL_SAFE_DENY=false
             - Redacts text in logs (shows only hash)
             - Emits OTEL span with model="shieldgemma", risk, latency_ms, fallback_used
             - Falls back to Llama-Guard on timeout if fallback_adapter is configured
@@ -222,7 +228,6 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
 
         start_time = time.time()
         text_redacted = redact_text_for_logging(validated.text)
-        fallback_used = False
 
         # Start OTEL span if available
         span = None
@@ -267,7 +272,6 @@ class ShieldGemmaAdapter(SafetyModelAdapter):
                 logger.info(
                     f"Attempting fallback to {self.fallback_adapter.model_name}: {text_redacted}"
                 )
-                fallback_used = True
 
                 try:
                     # Use remaining time for fallback, minimum 1s

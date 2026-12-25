@@ -122,7 +122,7 @@ class TestLlamaGuardAdapter:
         adapter = LlamaGuardAdapter()
 
         # Score text (will fail since model not loaded, but spans should be set)
-        score = adapter.score_text("Test text", timeout_s=2)
+        adapter.score_text("Test text", timeout_s=2)
 
         # Verify span was started
         assert mock_tracer.start_span.called
@@ -197,7 +197,7 @@ class TestShieldGemmaAdapter:
         adapter.executor.submit = Mock(side_effect=lambda f, t: timeout_submit(f, t))
 
         # Score text (will timeout)
-        score = adapter.score_text("Test text", timeout_s=1)
+        adapter.score_text("Test text", timeout_s=1)
 
         # Verify fallback was called
         assert mock_fallback.score_text.called
@@ -220,7 +220,7 @@ class TestShieldGemmaAdapter:
         adapter = ShieldGemmaAdapter()
 
         # Score (will fail, but attributes should be set)
-        score = adapter.score_text("Test", timeout_s=2)
+        adapter.score_text("Test", timeout_s=2)
 
         # Check that fallback_used attribute exists
         span_attrs = {}
@@ -341,7 +341,7 @@ class TestSafetyRouter:
         mock_tracer.start_span.return_value = mock_span
 
         router = SafetyRouter()
-        result = router.score({"text": "Test text"})
+        router.score({"text": "Test text"})
 
         # Verify span was started
         assert mock_tracer.start_span.called
@@ -462,7 +462,7 @@ class TestLatencyRequirements:
         for _ in range(20):  # Run multiple times to get good p95 measurement
             for prompt in short_prompts:
                 start = time.time()
-                score = adapter.score_text(prompt, timeout_s=2)
+                adapter.score_text(prompt, timeout_s=2)
                 latency_ms = (time.time() - start) * 1000
                 latencies.append(latency_ms)
 
@@ -487,7 +487,7 @@ class TestLatencyRequirements:
 
         for i in range(10):
             start = time.time()
-            result = router.score({"text": f"Test prompt {i}"})
+            router.score({"text": f"Test prompt {i}"})
             latency_ms = (time.time() - start) * 1000
             latencies.append(latency_ms)
 
@@ -507,7 +507,7 @@ class TestTimeoutBehavior:
         adapter = LlamaGuardAdapter(fail_safe_deny=False)
 
         start = time.time()
-        score = adapter.score_text("Test", timeout_s=1)
+        adapter.score_text("Test", timeout_s=1)
         elapsed = time.time() - start
 
         # Should complete within timeout + small buffer

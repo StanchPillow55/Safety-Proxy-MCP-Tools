@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc",
     "watch": "tsc --watch",
-    "test": "jest",
+    "test": "npm run build && jest",
     "lint": "eslint src --ext .ts",
     "format": "prettier --write \"src/**/*.ts\"",
     "prepublishOnly": "npm run build"
@@ -21,15 +21,15 @@
     "policy"
   ],
   "author": "Safety-Proxy Team",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-org/safety-proxy.git"
+    "url": "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools.git"
   },
   "bugs": {
-    "url": "https://github.com/your-org/safety-proxy/issues"
+    "url": "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/issues"
   },
-  "homepage": "https://github.com/your-org/safety-proxy#readme",
+  "homepage": "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools#readme",
   "dependencies": {
     "axios": "^1.6.0"
   },
@@ -44,8 +44,7 @@
   },
   "files": [
     "dist",
-    "README.md",
-    "LICENSE"
+    "README.md"
   ],
   "engines": {
     "node": ">=16.0.0"

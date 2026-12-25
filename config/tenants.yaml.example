@@ -28,7 +28,7 @@ tenants:
       - acme_prod_key_abc123xyz789
       - acme_dev_key_def456uvw012
 
-    # Policy configuration (per-tenant overrides)
+    # Read but not enforced yet: every tenant is judged by the same policies
     policy_bundle_path: policies/tenants/acme/bundle.rego
     policy_signing_key_path: keys/tenants/acme/signing_key.pem
 
@@ -39,14 +39,14 @@ tenants:
 
     # Tool allowlist (optional)
     # If specified, only these tools are allowed for this tenant
-    # If omitted, all tools are allowed
+    # If omitted, only config/agent_allowlists.yaml applies; an empty list allows none
     allowed_tools:
       - read_file
       - list_files
       - write_file
       - search_files
 
-    # Quotas (optional)
+    # Read but not enforced yet
     max_requests_per_day: 10000
     max_storage_mb: 1000
 
@@ -92,7 +92,7 @@ tenants:
     rate_limit_rpm: 500
     rate_limit_burst: 100
 
-    # No tool allowlist - all tools allowed
+    # No tenant allowlist - only config/agent_allowlists.yaml applies
     allowed_tools: null
 
     max_requests_per_day: 100000
@@ -108,9 +108,8 @@ tenants:
       - old_tenant_key_vwx789
 
     # Disabled tenants cannot make requests
-    # Their API keys will be rejected with 403 Forbidden
+    # Their API keys will be rejected with 401 Unauthorized
 
----
 
 # Multi-Tenant Configuration Guide
 #

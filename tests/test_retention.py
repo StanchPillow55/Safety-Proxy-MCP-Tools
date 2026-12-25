@@ -9,9 +9,9 @@ Tests:
 - Retention statistics
 """
 
-import pytest
 from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+
+import pytest
 
 from proxy.db import get_session, init_db
 from proxy.models import Decision
@@ -23,13 +23,13 @@ def db_session():
     """Create a test database session."""
     init_db()
     session = get_session()
-    
+
     # Clean up any existing data
     session.query(Decision).delete()
     session.commit()
-    
+
     yield session
-    
+
     # Cleanup after test
     session.query(Decision).delete()
     session.commit()
@@ -40,7 +40,7 @@ def db_session():
 def seed_decisions(db_session):
     """Seed database with test decisions at various ages."""
     now = datetime.utcnow()
-    
+
     decisions = [
         # Recent records (within 30 days)
         Decision(
@@ -147,60 +147,60 @@ def seed_decisions(db_session):
             policy_sha="sha-gdpr",
         ),
     ]
-    
+
     for decision in decisions:
         db_session.add(decision)
-    
+
     db_session.commit()
-    
+
     return len(decisions)
 
 
 class TestTTLDeletion:
     """Test TTL-based deletion of old records."""
-    
+
     def test_delete_old_records_default_ttl(self, db_session, seed_decisions):
         """Test deletion with default TTL (90 days)."""
         # Seed returns 10 records total, 3 are older than 90 days
         assert seed_decisions == 10
-        
+
         manager = RetentionManager(ttl_days=90, dry_run=False)
         result = manager.delete_old_records(session=db_session)
-        
+
         # Should delete 3 records older than 90 days
         assert result["deleted_count"] == 3
         assert result["oldest_remaining"] is not None
-        
+
         # Verify remaining count
         remaining = db_session.query(Decision).count()
         assert remaining == 7
-    
+
     def test_delete_old_records_custom_ttl(self, db_session, seed_decisions):
         """Test deletion with custom TTL (30 days)."""
         manager = RetentionManager(ttl_days=30, dry_run=False)
         result = manager.delete_old_records(session=db_session)
-        
+
         # Should delete records older than 30 days
         # That's 5 records: 2 medium age (45, 50) + 3 old (91, 100, 120)
         assert result["deleted_count"] == 5
-        
+
         # Verify remaining count (should be 5: 2 recent + 3 GDPR test records)
         remaining = db_session.query(Decision).count()
         assert remaining == 5
-    
+
     def test_delete_old_records_dry_run(self, db_session, seed_decisions):
         """Test dry run mode - should not actually delete."""
         manager = RetentionManager(ttl_days=90, dry_run=True)
         result = manager.delete_old_records(session=db_session)
-        
+
         # Should report what would be deleted
         assert result["deleted_count"] == 0
         assert result["would_delete"] == 3
-        
+
         # Verify nothing was actually deleted
         remaining = db_session.query(Decision).count()
         assert remaining == 10
-    
+
     def test_delete_old_records_no_old_records(self, db_session):
         """Test deletion when no records are older than TTL."""
         # Add only recent records
@@ -217,16 +217,16 @@ class TestTTLDeletion:
         )
         db_session.add(decision)
         db_session.commit()
-        
+
         manager = RetentionManager(ttl_days=90, dry_run=False)
         result = manager.delete_old_records(session=db_session)
-        
+
         # Should delete nothing
         assert result["deleted_count"] == 0
-        
+
         remaining = db_session.query(Decision).count()
         assert remaining == 1
-    
+
     def test_delete_old_records_batch_processing(self, db_session):
         """Test batch processing with small batch size."""
         # Add many old records
@@ -244,131 +244,113 @@ class TestTTLDeletion:
             )
             db_session.add(decision)
         db_session.commit()
-        
+
         # Use small batch size to force multiple batches
         manager = RetentionManager(ttl_days=90, batch_size=3, dry_run=False)
         result = manager.delete_old_records(session=db_session)
-        
+
         # Should delete all 10 records in multiple batches
         assert result["deleted_count"] == 10
-        
+
         remaining = db_session.query(Decision).count()
         assert remaining == 0
-    
+
     def test_delete_old_records_custom_cutoff(self, db_session, seed_decisions):
         """Test deletion with custom cutoff date."""
         now = datetime.utcnow()
         cutoff_date = now - timedelta(days=60)
-        
+
         manager = RetentionManager(ttl_days=90, dry_run=False)
-        result = manager.delete_old_records(
-            session=db_session,
-            cutoff_date=cutoff_date
-        )
-        
+        result = manager.delete_old_records(session=db_session, cutoff_date=cutoff_date)
+
         # Should delete records older than 60 days
         # That's 3 records: the 3 old ones (91, 100, 120 days)
         # The 2 medium age (45, 50) are younger than 60 days
         assert result["deleted_count"] == 3
-        
+
         remaining = db_session.query(Decision).count()
         assert remaining == 7
 
 
 class TestGDPRDeletion:
     """Test GDPR trace-based deletion."""
-    
+
     def test_delete_by_trace_id(self, db_session, seed_decisions):
         """Test deletion of all records for a specific trace_id."""
         manager = RetentionManager(dry_run=False)
         result = manager.delete_by_trace_id(
             "trace-gdpr-test",
             session=db_session,
-            delete_spans=False  # Don't try to delete spans in test
+            delete_spans=False,  # Don't try to delete spans in test
         )
-        
+
         # Should delete 3 records with trace-gdpr-test
         assert result["deleted_count"] == 3
         assert result["trace_id"] == "trace-gdpr-test"
-        
+
         # Verify records were deleted
-        remaining = db_session.query(Decision).filter(
-            Decision.trace_id == "trace-gdpr-test"
-        ).count()
+        remaining = (
+            db_session.query(Decision).filter(Decision.trace_id == "trace-gdpr-test").count()
+        )
         assert remaining == 0
-        
+
         # Verify other records still exist
         total_remaining = db_session.query(Decision).count()
         assert total_remaining == 7
-    
+
     def test_delete_by_trace_id_not_found(self, db_session, seed_decisions):
         """Test deletion of non-existent trace_id."""
         manager = RetentionManager(dry_run=False)
-        result = manager.delete_by_trace_id(
-            "trace-nonexistent",
-            session=db_session
-        )
-        
+        result = manager.delete_by_trace_id("trace-nonexistent", session=db_session)
+
         # Should report 0 deleted
         assert result["deleted_count"] == 0
         assert result["trace_id"] == "trace-nonexistent"
-        
+
         # Verify nothing was deleted
         total_remaining = db_session.query(Decision).count()
         assert total_remaining == 10
-    
+
     def test_delete_by_trace_id_dry_run(self, db_session, seed_decisions):
         """Test GDPR deletion in dry run mode."""
         manager = RetentionManager(dry_run=True)
-        result = manager.delete_by_trace_id(
-            "trace-gdpr-test",
-            session=db_session
-        )
-        
+        result = manager.delete_by_trace_id("trace-gdpr-test", session=db_session)
+
         # Should report what would be deleted
         assert result["deleted_count"] == 0
         assert result["would_delete"] == 3
-        
+
         # Verify nothing was actually deleted
-        remaining = db_session.query(Decision).filter(
-            Decision.trace_id == "trace-gdpr-test"
-        ).count()
+        remaining = (
+            db_session.query(Decision).filter(Decision.trace_id == "trace-gdpr-test").count()
+        )
         assert remaining == 3
-    
+
     def test_delete_by_trace_ids_batch(self, db_session, seed_decisions):
         """Test batch deletion of multiple trace IDs."""
         trace_ids = ["trace-old-1", "trace-old-2", "trace-old-3"]
-        
+
         manager = RetentionManager(dry_run=False)
-        result = manager.delete_by_trace_ids(
-            trace_ids,
-            session=db_session,
-            delete_spans=False
-        )
-        
+        result = manager.delete_by_trace_ids(trace_ids, session=db_session, delete_spans=False)
+
         # Should delete 3 records (one for each trace_id)
         assert result["deleted_count"] == 3
         assert result["trace_count"] == 3
-        
+
         # Verify records were deleted
         for trace_id in trace_ids:
-            remaining = db_session.query(Decision).filter(
-                Decision.trace_id == trace_id
-            ).count()
+            remaining = db_session.query(Decision).filter(Decision.trace_id == trace_id).count()
             assert remaining == 0
-        
+
         # Verify other records still exist
         total_remaining = db_session.query(Decision).count()
         assert total_remaining == 7
-    
+
     def test_delete_by_trace_ids_empty_list(self, db_session, seed_decisions):
         """Test batch deletion with empty list."""
         manager = RetentionManager(dry_run=False)
-        result = manager.delete_by_trace_ids(
-            [],
-            session=db_session
-        )
-        
+        result = manager.delete_by_trace_ids([], session=db_session)
+
         # Should delete nothing
         assert result["deleted_count"] == 0
         assert result["trace_count"] == 0
@@ -376,12 +358,12 @@ class TestGDPRDeletion:
 
 class TestRetentionStats:
     """Test retention statistics."""
-    
+
     def test_get_retention_stats(self, db_session, seed_decisions):
         """Test getting retention statistics."""
         manager = RetentionManager(ttl_days=90)
         stats = manager.get_retention_stats(session=db_session)
-        
+
         # Verify stats
         assert stats["total_records"] == 10
         assert stats["oldest_record"] is not None
@@ -389,22 +371,22 @@ class TestRetentionStats:
         assert stats["records_older_than_ttl"] == 3  # 3 records older than 90 days
         assert stats["ttl_days"] == 90
         assert stats["ttl_cutoff_date"] is not None
-    
+
     def test_get_retention_stats_empty_db(self, db_session):
         """Test stats with empty database."""
         manager = RetentionManager(ttl_days=90)
         stats = manager.get_retention_stats(session=db_session)
-        
+
         assert stats["total_records"] == 0
         assert stats["oldest_record"] is None
         assert stats["newest_record"] is None
         assert stats["records_older_than_ttl"] == 0
-    
+
     def test_get_retention_stats_custom_ttl(self, db_session, seed_decisions):
         """Test stats with custom TTL."""
         manager = RetentionManager(ttl_days=30)
         stats = manager.get_retention_stats(session=db_session)
-        
+
         # With TTL of 30 days, should have 5 records older than TTL
         # (2 medium age + 3 old)
         assert stats["records_older_than_ttl"] == 5
@@ -413,36 +395,28 @@ class TestRetentionStats:
 
 class TestRetentionManager:
     """Test RetentionManager initialization and configuration."""
-    
+
     def test_manager_default_config(self):
         """Test manager with default configuration."""
         manager = RetentionManager()
-        
+
         # Should use default TTL from env or 90
         assert manager.ttl_days >= 90
         assert manager.batch_size == 1000
         assert manager.dry_run is False
-    
+
     def test_manager_custom_config(self):
         """Test manager with custom configuration."""
-        manager = RetentionManager(
-            ttl_days=30,
-            batch_size=500,
-            dry_run=True
-        )
-        
+        manager = RetentionManager(ttl_days=30, batch_size=500, dry_run=True)
+
         assert manager.ttl_days == 30
         assert manager.batch_size == 500
         assert manager.dry_run is True
-    
+
     def test_manager_factory_function(self):
         """Test factory function."""
-        manager = get_retention_manager(
-            ttl_days=60,
-            batch_size=250,
-            dry_run=False
-        )
-        
+        manager = get_retention_manager(ttl_days=60, batch_size=250, dry_run=False)
+
         assert isinstance(manager, RetentionManager)
         assert manager.ttl_days == 60
         assert manager.batch_size == 250
@@ -451,68 +425,63 @@ class TestRetentionManager:
 
 class TestIntegration:
     """Integration tests for complete retention workflows."""
-    
+
     def test_ttl_cleanup_workflow(self, db_session, seed_decisions):
         """Test complete TTL cleanup workflow."""
         # Get initial stats
         manager = RetentionManager(ttl_days=90, dry_run=False)
         stats_before = manager.get_retention_stats(session=db_session)
-        
+
         assert stats_before["total_records"] == 10
         assert stats_before["records_older_than_ttl"] == 3
-        
+
         # Run cleanup
         result = manager.delete_old_records(session=db_session)
         assert result["deleted_count"] == 3
-        
+
         # Get stats after cleanup
         stats_after = manager.get_retention_stats(session=db_session)
-        
+
         assert stats_after["total_records"] == 7
         assert stats_after["records_older_than_ttl"] == 0
-    
+
     def test_gdpr_deletion_workflow(self, db_session, seed_decisions):
         """Test complete GDPR deletion workflow."""
         # Verify trace exists
         manager = RetentionManager(dry_run=False)
-        trace_records = db_session.query(Decision).filter(
-            Decision.trace_id == "trace-gdpr-test"
-        ).count()
+        trace_records = (
+            db_session.query(Decision).filter(Decision.trace_id == "trace-gdpr-test").count()
+        )
         assert trace_records == 3
-        
+
         # Delete trace
         result = manager.delete_by_trace_id(
-            "trace-gdpr-test",
-            session=db_session,
-            delete_spans=False
+            "trace-gdpr-test", session=db_session, delete_spans=False
         )
         assert result["deleted_count"] == 3
-        
+
         # Verify trace is gone
-        trace_records_after = db_session.query(Decision).filter(
-            Decision.trace_id == "trace-gdpr-test"
-        ).count()
+        trace_records_after = (
+            db_session.query(Decision).filter(Decision.trace_id == "trace-gdpr-test").count()
+        )
         assert trace_records_after == 0
-        
+
         # Verify other records still exist
         total = db_session.query(Decision).count()
         assert total == 7
-    
+
     def test_combined_ttl_and_gdpr(self, db_session, seed_decisions):
         """Test TTL cleanup followed by GDPR deletion."""
         manager = RetentionManager(ttl_days=90, dry_run=False)
-        
+
         # First, run TTL cleanup
         ttl_result = manager.delete_old_records(session=db_session)
         assert ttl_result["deleted_count"] == 3
-        
+
         # Then, run GDPR deletion
-        gdpr_result = manager.delete_by_trace_id(
-            "trace-gdpr-test",
-            session=db_session
-        )
+        gdpr_result = manager.delete_by_trace_id("trace-gdpr-test", session=db_session)
         assert gdpr_result["deleted_count"] == 3
-        
+
         # Should have 4 records left (2 recent + 2 medium age)
         total = db_session.query(Decision).count()
         assert total == 4

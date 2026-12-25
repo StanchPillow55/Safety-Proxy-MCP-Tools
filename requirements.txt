@@ -2,7 +2,8 @@ fastapi
 uvicorn[standard]
 httpx
 pydantic
-sqlalchemy
+# 2.1 makes psycopg 3 the driver for postgresql:// URLs; psycopg2 is what is installed below
+sqlalchemy<2.1
 alembic
 aiofiles
 redis
@@ -23,7 +24,7 @@ opentelemetry-instrumentation-requests
 # Prometheus metrics
 prometheus-client==0.19.0
 
-pytest
+pytest<9  # pytest-asyncio 0.21 fails at collection on pytest 9
 
 # Optional DB drivers (uncomment if moving off SQLite)
 # psycopg[binary]  # PostgreSQL

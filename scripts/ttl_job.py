@@ -43,7 +43,7 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     handlers=[
         logging.StreamHandler(sys.stdout),
-    ]
+    ],
 )
 
 logger = logging.getLogger(__name__)
@@ -54,58 +54,50 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description="Safety-Proxy TTL cleanup job",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__
+        epilog=__doc__,
     )
-    
+
     parser.add_argument(
         "--ttl-days",
         type=int,
         default=None,
-        help="Number of days to retain data (default: from RETENTION_TTL_DAYS env var or 90)"
+        help="Number of days to retain data (default: from RETENTION_TTL_DAYS env var or 90)",
     )
-    
+
     parser.add_argument(
         "--batch-size",
         type=int,
         default=1000,
-        help="Number of records to delete per batch (default: 1000)"
+        help="Number of records to delete per batch (default: 1000)",
     )
-    
+
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Show what would be deleted without actually deleting"
+        help="Show what would be deleted without actually deleting",
     )
-    
+
+    parser.add_argument("--json", action="store_true", help="Output results as JSON")
+
     parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output results as JSON"
+        "--quiet", action="store_true", help="Suppress informational output (errors only)"
     )
-    
+
     parser.add_argument(
-        "--quiet",
-        action="store_true",
-        help="Suppress informational output (errors only)"
+        "--stats", action="store_true", help="Show retention statistics before and after cleanup"
     )
-    
-    parser.add_argument(
-        "--stats",
-        action="store_true",
-        help="Show retention statistics before and after cleanup"
-    )
-    
+
     return parser.parse_args()
 
 
 def main():
     """Main entry point for TTL job."""
     args = parse_args()
-    
+
     # Set log level
     if args.quiet:
         logging.getLogger().setLevel(logging.ERROR)
-    
+
     try:
         logger.info("=" * 70)
         logger.info("Safety-Proxy TTL Cleanup Job Starting")
@@ -115,18 +107,16 @@ def main():
         logger.info(f"Batch Size: {args.batch_size}")
         logger.info(f"Dry Run: {args.dry_run}")
         logger.info("=" * 70)
-        
+
         # Initialize database
         init_db()
         logger.info("Database initialized")
-        
+
         # Create retention manager
         manager = get_retention_manager(
-            ttl_days=args.ttl_days,
-            batch_size=args.batch_size,
-            dry_run=args.dry_run
+            ttl_days=args.ttl_days, batch_size=args.batch_size, dry_run=args.dry_run
         )
-        
+
         # Get stats before cleanup (if requested)
         stats_before = None
         if args.stats:
@@ -136,34 +126,34 @@ def main():
             logger.info(f"Oldest record: {stats_before['oldest_record']}")
             logger.info(f"Newest record: {stats_before['newest_record']}")
             logger.info(f"Records older than TTL: {stats_before['records_older_than_ttl']}")
-        
+
         # Run TTL cleanup
         logger.info("Starting TTL cleanup...")
         result = manager.delete_old_records()
-        
+
         # Get stats after cleanup (if requested)
         stats_after = None
         if args.stats:
             logger.info("Getting retention statistics after cleanup...")
             stats_after = manager.get_retention_stats()
-        
+
         # Log results
         logger.info("=" * 70)
         logger.info("TTL Cleanup Complete")
         logger.info("=" * 70)
-        
+
         if args.dry_run:
             logger.info(f"DRY RUN: Would delete {result.get('would_delete', 0)} records")
         else:
             logger.info(f"Deleted: {result['deleted_count']} records")
             logger.info(f"Execution time: {result['execution_time_ms']}ms")
             logger.info(f"Oldest remaining: {result['oldest_remaining']}")
-        
+
         if args.stats and stats_after:
             logger.info(f"Total records after: {stats_after['total_records']}")
             logger.info(f"Oldest record after: {stats_after['oldest_record']}")
             logger.info(f"Records still older than TTL: {stats_after['records_older_than_ttl']}")
-        
+
         # Output JSON if requested
         if args.json:
             output = {
@@ -172,24 +162,24 @@ def main():
                 "dry_run": args.dry_run,
                 "result": result,
             }
-            
+
             if args.stats:
                 output["stats_before"] = stats_before
                 output["stats_after"] = stats_after
-            
+
             print(json.dumps(output, indent=2, default=str))
-        
+
         logger.info("=" * 70)
         logger.info("TTL Job Completed Successfully")
         logger.info("=" * 70)
-        
+
         # Exit with success
         return 0
-        
+
     except KeyboardInterrupt:
         logger.info("\nTTL job interrupted by user")
         return 130
-        
+
     except Exception as e:
         logger.error(f"TTL job failed: {e}", exc_info=True)
         return 1

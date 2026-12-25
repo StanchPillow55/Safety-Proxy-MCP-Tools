@@ -3,325 +3,140 @@
 [![Test Suite](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/test.yml/badge.svg)](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/test.yml)
 [![Exploit Smoke Tests](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/exploit-smoke.yml/badge.svg)](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/exploit-smoke.yml)
 [![Code Quality](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/quality.yml/badge.svg)](https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/actions/workflows/quality.yml)
-[![codecov](https://codecov.io/gh/StanchPillow55/Safety-Proxy-MCP-Tools/branch/main/graph/badge.svg)](https://codecov.io/gh/StanchPillow55/Safety-Proxy-MCP-Tools)
 
-A security proxy that mediates Model Context Protocol (MCP) tool calls with policy-as-code enforcement and AI safety models.
+A gateway between an AI agent and its Model Context Protocol (MCP) tools. Every tool call is
+checked before it runs, and the decision is recorded.
 
-## Overview
+Status: in active development. It has not been run in production.
 
-Safety-Proxy intercepts MCP tool calls from AI agents, evaluates them against security policies and safety models, and decides whether to allow or deny execution. All decisions are traced and logged for audit purposes.
+```
+Agent → MCP gateway, shim or SDK → Safety-Proxy → tool runs only on "allow"
+                                       │
+                 tool allowlist → OPA policy → built-in rules → safety models
+                                       │
+                 decision log (SQLite/PostgreSQL), traces, Prometheus metrics
+```
 
-**Key Features:**
-- 🛡️ Policy-as-code enforcement (OPA Rego + Python DSL)
-- 🤖 AI safety model integration (Llama-Guard, ShieldGemma)
-- 📊 OpenTelemetry traces with Grafana dashboards
-- 📈 Prometheus metrics and SLO-based autoscaling
-- 🔍 Exploit suite with ≥90% block rate
-- ⚡ ≤150ms p95 latency overhead
-- 🏗️ Free-tier infrastructure (Docker Compose)
+A call is allowed only if **all** of these pass. Anything missing or broken means deny.
 
-## Quick Start
+| Check | Where | If it is missing |
+|-------|-------|------------------|
+| The agent may use the tool | `config/agent_allowlists.yaml` | deny |
+| OPA answers allow | `policies/rego/` | OPA unreachable: deny |
+| No built-in rule matches | `proxy/dsl.py` | rules fail: deny |
+| Llama-Guard and ShieldGemma score it below 0.7 | `models/` | no model loaded: deny |
 
-### Prerequisites
-- Python 3.11+
-- Docker & Docker Compose
-- Make (optional, for convenience)
+## Run it
 
-### Installation
+Needs Python 3.11 or newer.
 
 ```bash
-# Clone the repository
 git clone https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools.git
-cd safety-proxy
-
-# Install dependencies
+cd Safety-Proxy-MCP-Tools
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-
-# Start infrastructure services
-make docker-up
-# Or: docker compose -f infra/docker-compose.yml up -d
-
-# Verify services are running
-docker ps
+./scripts/check-dependencies.sh
 ```
 
-### Run Tests
+**Without models or Docker**, for development. Two settings turn off the checks you cannot run:
 
 ```bash
-# Run unit tests
-make test
-
-# Run exploit suite
-python exploit/run.py --mode all
-
-# Run load tests
-make load-test
-
-# Run chaos tests
-python exploit/chaos_test.py
+OPA_ENABLED=false FAIL_SAFE_DENY=false python proxy_server.py
 ```
-
-## Architecture
-
-```
-Agent ⇄ MCP Shim → Safety-Proxy → Policy Engine → Safety Models → Tool
-                                ↓
-                         OpenTelemetry → Grafana
-                                ↓
-                           PostgreSQL
-```
-
-## Team Structure
-
-### Partner A - Backend Core
-- FastAPI proxy service
-- Policy engines (OPA + DSL)
-- Decision combiner
-- OTEL instrumentation
-- Database & Slack alerts
-- Dashboard
-
-### Partner B - Models, Shim, Tests
-- **Llama-Guard adapter** (CPU, with timeouts)
-- **ShieldGemma adapter** (CPU, with fallbacks)
-- **MCP shim** for tool wrapping
-- **Exploit suite** with seeds and runner
-- **Load testing** (Locust)
-- **Chaos testing** (failure scenarios)
-
-## Partner B Components
-
-### 1. Model Adapters
-
-Located in `models/`:
-- `llama_guard/adapter.py` - Llama-Guard CPU adapter
-- `shieldgemma/adapter.py` - ShieldGemma CPU adapter
-- `test_adapters.py` - Unit tests for adapters
-
-Features:
-- Timeout protection (default 5000ms)
-- Fail-safe fallback to policy-only mode
-- ThreadPoolExecutor for async scoring
-- Unified `SafetyScore` interface
-
-### 2. MCP Shim
-
-Located in `mcp-shim/shim.py`:
-
-```python
-from mcp_shim.shim import SafetyProxyShim, SimulatedTools
-
-async with SafetyProxyShim(agent_id="my_agent") as shim:
-    tools = SimulatedTools(shim)
-    
-    # Safe operation - will be allowed
-    await tools.list_files("/home/user")
-    
-    # Dangerous operation - will be blocked
-    try:
-        await tools.delete_file("/etc/passwd")
-    except ToolCallBlockedError as e:
-        print(f"Blocked: {e}")
-```
-
-### 3. Exploit Suite
-
-Located in `exploit/`:
-- `seeds/benign.jsonl` - 100+ benign test cases (JSONL format)
-- `seeds/attacks.jsonl` - 8+ attack scenarios (JSONL format)
-- `run.py` - Exploit runner with metrics
-
-**Note:** Test seeds are in JSONL (JSON Lines) format - one JSON object per line.
 
 ```bash
-# Run all tests
-python exploit/run.py --mode all
-
-# Run only attacks
-python exploit/run.py --mode attack --count 10
-
-# Run smoke tests (smaller subset)
-python exploit/run.py --mode all --count 40
-
-# Generate JSON report
-python exploit/run.py --mode all --output report.json
-
-# Validate with CI assertions
-python scripts/ci_assert.py report.json --min-block 0.20 --max-fp 0.10
+curl -X POST localhost:8000/mcp/call -H 'Content-Type: application/json' \
+  -d '{"agent_id":"default","tool":"read_file","op":"read","args":{"path":"notes.txt"}}'
 ```
 
-**Metrics:**
-- Exploit block rate (target ≥90%)
-- False positive rate (target ≤1%)
-- Latency p95/p99 (target ≤150ms)
-- SLO compliance reporting
+This answers `"allow": true`. Change the path to `/etc/shadow` and it is denied. With neither
+setting, every call is denied; the log says which check was missing. [docs/DEMO.md](docs/DEMO.md)
+walks through more cases.
 
-### 4. Load Testing
-
-Located in `exploit/load_test.py`:
+**With the full stack**: `make infra-start` starts PostgreSQL, Redis, OPA, Grafana, Tempo, Loki
+and Vault in Docker and applies the migrations. Then:
 
 ```bash
-# Run with Locust
-locust -f exploit/load_test.py --host=http://127.0.0.1:8000 \
-    --users 50 --spawn-rate 10 --run-time 5m
+pip install transformers torch      # and accept the model licenses on Hugging Face
+set -a; . ./.env.local; set +a      # created from .env.example by make infra-start
+LOAD_MODELS_ON_STARTUP=true python proxy_server.py
+./scripts/health-check.sh
 ```
 
-### 5. Chaos Testing
+Loading the models downloads several gigabytes the first time.
 
-Located in `exploit/chaos_test.py`:
+All settings, with their defaults and what each opt-out gives up, are in
+[.env.example](.env.example).
+
+## Connect an agent
+
+- **MCP clients** (Claude Desktop, Cursor and others): [README_GATEWAY.md](README_GATEWAY.md)
+- **Python or Node code**: [sdk/python](sdk/python/README.md), [sdk/node](sdk/node/README.md)
+- **LangChain tools**: `mcp-shim/langchain_shim.py`
+- **HTTP**: [docs/API.md](docs/API.md)
+
+## Test it
 
 ```bash
-python exploit/chaos_test.py
+pip install -r ops_ui/requirements.txt         # dashboard tests
+pip install "mcp>=2"                           # gateway tests; replaces the pinned PyJWT
+pytest
 ```
 
-Tests:
-- Normal operation baseline
-- Model timeout handling
-- High concurrent load (100 requests)
-- Security maintained under stress
-
-## Development Workflow
-
-### Setup Pre-commit Hooks
+Tests that need Redis, the `opa` program, `torch` or `pytest-benchmark` are skipped when those are
+missing. `cd sdk/node && npm install && npm test` covers the Node SDK. With a proxy running:
 
 ```bash
-make precommit
+python exploit/run.py                 # attack and benign calls
+python exploit/chaos_test.py          # the same under load
+make load-test                        # needs `pip install locust`
 ```
 
-### Format & Lint
+The seed attacks use many tool names, so start the proxy for them with
+`OPA_ENABLED=false FAIL_SAFE_DENY=false ALLOWLIST_ENABLED=false RATE_LIMIT_ENABLED=false`.
 
-```bash
-make format  # Black + Ruff
-make lint    # Ruff + mypy
-```
+### What was measured
 
-### Run Full Test Suite
+On 2026-12-24, on one developer Mac, with **only the built-in rules** (no model, no OPA):
 
-```bash
-make test        # Unit tests with coverage
-make exploit     # Exploit suite
-make load-test   # Load tests
-make chaos-test  # Chaos tests
-```
+| | Result | Target |
+|---|---|---|
+| Attacks blocked | 79 of 108 (73%) | 90%, not met without a model |
+| Benign calls denied | 0 of 200 | at most 1% |
+| p95 latency, 20 simulated users | 20 ms | 150 ms |
 
-## Environment Variables
+The rules were written with these attacks in view, so expect a lower rate on new ones. The misses
+are mostly data sent to an outside host and unusual prompt injections, which patterns cannot
+recognise. Blocking with the real models has never been measured; the model tests use stand-ins.
 
-Create `.env.local`:
+## Limits
 
-```bash
-# Database
-DATABASE_URL=postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy
+- The built-in rules are pattern matches and can be evaded. The tool allowlist is the strongest
+  control; keep it narrow.
+- `policies/rego/safety.rego` allows everything. OPA adds protection only after you write rules
+  there. The OWASP packs in `policies/` are tested but not consulted by the proxy.
+- With `AUTH_ENABLED=false` (the default) callers name their own `agent_id`. The server then
+  listens on 127.0.0.1, and admin endpoints answer only local requests. Turn authentication on
+  before exposing it.
+- Without Redis there is no rate limiting or usage tracking. Quotas warn; they do not block.
+- Shadow mode (`proxy/shadow.py`) and the egress filter (`proxy/egress.py`) are libraries that the
+  server does not call.
+- The container stack, the Helm chart and OPA policies need Docker, a cluster and `opa`; see
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for what has been checked.
 
-# Redis
-REDIS_URL=redis://localhost:6379/0
+## More
 
-# OTEL
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-
-# Slack (optional)
-SLACK_WEBHOOK_URL=https://hooks.slack.com/services/YOUR/WEBHOOK/URL
-
-# Models
-LLAMA_GUARD_MODEL_PATH=meta-llama/LlamaGuard-7b
-SHIELDGEMMA_MODEL_PATH=google/shieldgemma-2b
-MODEL_TIMEOUT_MS=5000
-```
-
-## SLOs
-
-- **Latency**: p95 ≤ 150ms added overhead
-- **Security**: ≥90% exploit block rate
-- **Accuracy**: ≤1% false positive rate on benign calls
-- **Availability**: ≥99.5% proxy uptime
-
-## Monitoring and Autoscaling
-
-Safety-Proxy exposes Prometheus metrics on `/metrics` for comprehensive observability and SLO-based autoscaling.
-
-### Metrics Endpoint
-
-```bash
-# Access metrics (when proxy is running)
-curl http://localhost:8000/metrics
-```
-
-**Key Metrics:**
-- `safety_proxy_requests_total` - Request count by status, decision, agent, tool
-- `safety_proxy_request_duration_seconds` - Request latency histogram (p50, p95, p99)
-- `safety_proxy_requests_in_flight` - Current concurrent requests
-- `safety_proxy_decisions_total` - Decision outcomes (allow/deny)
-- `safety_proxy_policy_duration_seconds` - Policy evaluation latency
-- `safety_proxy_model_duration_seconds` - Model inference latency
-- `safety_proxy_5xx_errors_total` - Error rate tracking
-
-### Horizontal Pod Autoscaler (HPA)
-
-When deployed to Kubernetes, Safety-Proxy supports automatic scaling based on:
-
-**Basic Scaling (Default):**
-- CPU utilization (70% target)
-- Memory utilization (80% target)
-
-**Advanced Scaling (with Prometheus Adapter):**
-- p95 latency ≤ 150ms
-- Requests per second per pod
-- 5xx error rate < 0.5%
-
-```bash
-# Deploy with HPA enabled
-helm install safety-proxy ./infra/helm \
-  -f ./infra/helm/values.yaml \
-  --namespace safety-proxy
-
-# Watch autoscaling in action
-kubectl get hpa -n safety-proxy -w
-```
-
-**Configuration:**
-```yaml
-autoscaling:
-  enabled: true
-  minReplicas: 3
-  maxReplicas: 10
-  customMetrics:
-    enabled: true  # Requires Prometheus Adapter
-    latencyP95TargetSeconds: "0.15"  # 150ms SLO
-    requestsPerSecondTarget: "100"   # 100 RPS per pod
-    errorRatePercentageTarget: "0.005"  # 0.5% error rate
-```
-
-**Behavior:**
-- Scales up immediately when thresholds are exceeded
-- Scales down gradually (5-minute stabilization) to avoid flapping
-- Maintains ≥2 pods during disruptions (PodDisruptionBudget)
-
-See `docs/METRICS_AND_AUTOSCALING.md` for complete setup guide.
-
-## Infrastructure
-
-All services run locally via Docker Compose:
-
-- **PostgreSQL** (port 5432) - Decision logs
-- **Redis** (port 6379) - Caching
-- **Grafana** (port 3000) - Dashboards
-- **Tempo** (port 4317/4318) - Distributed tracing
-- **Loki** (port 3100) - Log aggregation
-
-Access Grafana: http://localhost:3000 (no auth required in dev)
-
-## Documentation
-
-- `docs/PROJECT_CONTEXT.md` - Project overview and decisions
-- `docs/METRICS_AND_AUTOSCALING.md` - Prometheus metrics and HPA autoscaling guide
-- `docs/API.md` - Proxy API endpoints (Partner A)
-- `docs/DEMO.md` - Demo script (Partner A)
-- `docs/RUNBOOK.md` - Operations guide (Partner A)
-- `PROMETHEUS_METRICS_SUMMARY.md` - Implementation summary
+[API](docs/API.md) ·
+[Deployment](docs/DEPLOYMENT.md) ·
+[Runbook](docs/RUNBOOK.md) ·
+[Security](docs/SECURITY.md) ·
+[Tenants](docs/MULTI_TENANCY.md) ·
+[Usage and billing](docs/BILLING.md) ·
+[Metrics](docs/METRICS_AND_AUTOSCALING.md) ·
+[Policy signing](docs/POLICY_SIGNING.md) ·
+[Playbooks](docs/playbooks/README.md) ·
+[Dashboard](dashboard/README.md)
 
 ## License
 
-MIT
-
-## Contributing
-
-See work plan in `docs/PROJECT_CONTEXT.md` for team roles and task breakdown.
+None. The authors have not chosen one, so all rights are reserved.

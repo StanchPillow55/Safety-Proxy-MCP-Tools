@@ -49,52 +49,26 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
+        pip install -r requirements-dev.txt -r ops_ui/requirements.txt
+        pip install "mcp>=2"  # Separate: it needs a newer PyJWT than requirements.txt pins
     
-    - name: Run model adapter tests
+    # One run, so that coverage is measured over all of it
+    - name: Run tests
       run: |
-        pytest models/test_adapters.py -v --cov=models --cov-report=xml:coverage-models.xml --cov-report=term-missing
-    
-    - name: Run MCP shim tests
-      run: |
-        pytest mcp-shim/ -v --cov=mcp-shim --cov-report=xml:coverage-shim.xml --cov-report=term-missing
-    
-    - name: Run proxy tests
-      run: |
-        pytest tests/ -v --cov=proxy --cov-report=xml:coverage-proxy.xml --cov-report=term-missing
+        pytest --cov=proxy --cov=models --cov=mcp-shim --cov=dashboard \
+          --cov-report=xml:coverage.xml --cov-report=term-missing --cov-fail-under=70
+      env:
+        REDIS_URL: redis://localhost:6379/0
+
+    - name: Check that migrations apply to PostgreSQL
+      run: alembic upgrade head
       env:
         DATABASE_URL: postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy
-        REDIS_URL: redis://localhost:6379/0
-    
-    - name: Run dashboard smoke tests
-      run: |
-        pytest tests/test_dashboard_smoke.py -v --cov=dashboard --cov-report=xml:coverage-dashboard.xml --cov-report=term-missing
-    
-    - name: Combine coverage reports
-      run: |
-        pip install coverage[toml]
-        coverage combine --append || true
-        coverage xml -o coverage-combined.xml
-        coverage report --fail-under=70
-        
-    - name: Enforce coverage threshold
-      if: always()
-      run: |
-        COVERAGE=$(coverage report | tail -1 | awk '{print $NF}' | sed 's/%//')
-        echo "Total coverage: $COVERAGE%"
-        
-        if [ $(echo "$COVERAGE < 70" | bc) -eq 1 ]; then
-          echo "❌ Coverage $COVERAGE% is below 70% threshold"
-          echo "PR will be blocked until coverage improves"
-          exit 1
-        else
-          echo "✅ Coverage $COVERAGE% meets 70% threshold"
-        fi
-    
+
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v4
       with:
-        files: ./coverage-combined.xml,./coverage-models.xml,./coverage-shim.xml,./coverage-proxy.xml,./coverage-dashboard.xml
+        files: ./coverage.xml
         flags: unittests
         name: codecov-safety-proxy
         fail_ci_if_error: false
@@ -152,7 +126,8 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
+        pip install -r requirements-dev.txt -r ops_ui/requirements.txt
+        pip install "mcp>=2"  # Separate: it needs a newer PyJWT than requirements.txt pins
     
     - name: Run integration tests
       run: |
@@ -213,15 +188,21 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
+        pip install -r requirements-dev.txt -r ops_ui/requirements.txt
+        pip install "mcp>=2"  # Separate: it needs a newer PyJWT than requirements.txt pins
     
     - name: Start proxy server in background
       run: |
-        python proxy_server.py &
-        sleep 5
+        python proxy_server.py > proxy.log 2>&1 &
+        sleep 10
       env:
         DATABASE_URL: postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy
         REDIS_URL: redis://localhost:6379/0
+        # Policies alone: no OPA server and no model weights here, and the seeds use many tools
+        OPA_ENABLED: "false"
+        FAIL_SAFE_DENY: "false"
+        ALLOWLIST_ENABLED: "false"
+        RATE_LIMIT_ENABLED: "false"
     
     - name: Run chaos tests
       run: |

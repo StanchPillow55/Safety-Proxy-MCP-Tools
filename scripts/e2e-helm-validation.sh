@@ -190,12 +190,12 @@ for POD in $PODS; do
     
     # Check liveness probe
     echo -n "     Liveness probe... "
-    kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/health > /dev/null 2>&1
+    kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/healthz > /dev/null 2>&1
     check_status
     
     # Check readiness probe
     echo -n "     Readiness probe... "
-    kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/ready > /dev/null 2>&1
+    kubectl exec -n ${NAMESPACE} ${POD} -- curl -sf http://localhost:8000/readyz > /dev/null 2>&1
     check_status
     
     # Check container user

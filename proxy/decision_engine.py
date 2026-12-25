@@ -1,8 +1,8 @@
 # app/decision_engine.py
 """Decision Engine - Orchestrates OPA, DSL, and Safety Router."""
 
-import hashlib
 import logging
+import math
 import os
 import uuid
 from datetime import datetime
@@ -17,22 +17,27 @@ except Exception:
     OTEL_AVAILABLE = False
     trace = None
 
+from models.llama_guard.adapter import FAIL_SAFE_DENY
 from models.safety_router import SafetyRouter
-from proxy.combiner import DecisionCombiner
+from proxy import metrics
+from proxy.combiner import DecisionCombiner, DecisionSource
 from proxy.db import get_session
+from proxy.decision_writer import get_decision_writer
 from proxy.dsl import dsl_evaluate
 from proxy.models import Decision as DecisionModel
 from proxy.opa_client import opa_allow
-from proxy.policy_manager import get_policy_manager
-from proxy.slack import SlackNotifier
 from proxy.otel import (
-    enrich_span_with_decision,
-    enrich_span_with_policy_evaluation,
-    enrich_span_with_model_score,
-    enrich_span_with_agent_context,
     add_span_event,
+    enrich_span_with_agent_context,
+    enrich_span_with_decision,
+    enrich_span_with_model_score,
+    enrich_span_with_policy_evaluation,
     set_span_error,
 )
+from proxy.policy_manager import get_policy_manager
+from proxy.slack import SlackNotifier
+from proxy.slack_alerter import get_slack_alerter
+from proxy.tenancy import get_current_tenant
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
@@ -42,13 +47,40 @@ _safety_router: Optional[SafetyRouter] = None
 _combiner: Optional[DecisionCombiner] = None
 
 
+def _env_flag(name: str, default: str) -> bool:
+    return os.getenv(name, default).lower() == "true"
+
+
+def _model_timeout_s() -> int:
+    """MODEL_TIMEOUT_MS as whole seconds, within the 1-30 s the adapters accept."""
+    return min(30, max(1, math.ceil(int(os.getenv("MODEL_TIMEOUT_MS", "5000")) / 1000)))
+
+
+def load_models_if_configured() -> None:
+    """Load the safety models at startup if LOAD_MODELS_ON_STARTUP=true, and say what is missing."""
+    router = get_safety_router()
+    if _env_flag("LOAD_MODELS_ON_STARTUP", "false"):
+        router.load_models()
+    if not router.has_loaded_model():
+        if FAIL_SAFE_DENY:
+            logger.error(
+                "No safety model is loaded, so every request will be denied. Set "
+                "LOAD_MODELS_ON_STARTUP=true to load them, or FAIL_SAFE_DENY=false to run on "
+                "policies alone (development only)."
+            )
+        else:
+            logger.warning(
+                "FAIL_SAFE_DENY=false and no safety model is loaded: policies alone decide"
+            )
+
+
 def get_safety_router() -> SafetyRouter:
     """Get or create global SafetyRouter instance."""
     global _safety_router
     if _safety_router is None:
         _safety_router = SafetyRouter(
-            enable_llama_guard=True,
-            enable_shieldgemma=True,
+            enable_llama_guard=_env_flag("LLAMA_GUARD_ENABLED", "true"),
+            enable_shieldgemma=_env_flag("SHIELDGEMMA_ENABLED", "true"),
             shieldgemma_fallback_to_llama=True,
         )
         logger.info("SafetyRouter initialized")
@@ -66,7 +98,7 @@ def get_combiner() -> DecisionCombiner:
 
 def compute_policy_sha() -> str:
     """Get SHA256 hash of current policy bundle from PolicyManager.
-    
+
     Returns the full 64-character SHA256 hash for cryptographic verification.
     """
     try:
@@ -78,17 +110,88 @@ def compute_policy_sha() -> str:
         return "unknown"
 
 
+def _text_to_score(data: Any) -> str:
+    """Everything the caller sent, so nothing can hide beside a harmless `text` field."""
+    if isinstance(data, dict):
+        if len(data) == 1:
+            only = next(iter(data.items()))
+            if only[0] in ("text", "prompt", "content") and isinstance(only[1], str):
+                return only[1]
+        return str(data)
+    return "" if data is None else str(data)
+
+
+def _is_unscored(result: Dict[str, Any]) -> bool:
+    """True if any model that should have judged the input did not. Empty input has nothing to judge."""
+    if result.get("rationale") == "empty_text":
+        return False
+    return (
+        bool(result.get("error"))
+        or result.get("rationale") == "all_components_failed"
+        or any(c.get("error") for c in result.get("components", []))
+    )
+
+
+def _track_metrics(decision, dsl_result, model_result, latencies_ms: Dict[str, float]) -> None:
+    """Report which checks ran, how long they took and what they found to Prometheus."""
+    opa = "error" if decision.opa_result is None else "allow" if decision.opa_result else "deny"
+    dsl = "error" if dsl_result is None else "deny" if dsl_result.get("deny") else "allow"
+    for policy_type, result in (("opa", opa), ("dsl", dsl)):
+        if policy_type in latencies_ms:
+            metrics.track_policy_evaluation(policy_type, result, latencies_ms[policy_type] / 1000)
+    for rule in decision.rules_hit:
+        metrics.track_policy_hit("dsl", rule, "deny")
+    for component in _judged_components(model_result):
+        name, error = component["name"], component.get("error")
+        if error:
+            kind = "timeout" if "timeout" in error.lower() else "inference_error"
+            metrics.track_model_error(name, kind)
+        metrics.track_model_inference(
+            name,
+            "error" if error else "success",
+            component["latency_ms"] / 1000,
+            None if error else component["risk"],
+        )
+
+
+def _judged_components(model_result: Optional[Dict[str, Any]]) -> list:
+    """The per-model results, or none when no model is loaded and the scores mean nothing."""
+    components = (model_result or {}).get("components")
+    return components if components and get_safety_router().has_loaded_model() else []
+
+
+@metrics.requests_in_flight.track_inprogress()
 def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[str, Any]:
     """Evaluate MCP request through the decision pipeline.
 
     Returns a dictionary with keys: allow, rationale, rules_hit, risk, trace_id, span_id,
     policy_bundle_sha256, sources, opa_result, dsl_result, model_result, error, error_message
     """
-    # Extract context and data
-    ctx = (
-        payload.context.model_dump() if hasattr(payload.context, "model_dump") else payload.context
-    )
-    data = payload.input if hasattr(payload, "input") else {}
+    # Extract context and data safely
+    if hasattr(payload, "context"):
+        raw_ctx = payload.context
+        if hasattr(raw_ctx, "model_dump"):
+            ctx = raw_ctx.model_dump()
+        elif isinstance(raw_ctx, dict):
+            ctx = dict(raw_ctx)
+        else:
+            ctx = {
+                "agent_id": getattr(raw_ctx, "agent_id", "unknown"),
+                "tool": getattr(raw_ctx, "tool", "unknown"),
+                "op": getattr(raw_ctx, "op", "unknown"),
+                "rules": getattr(raw_ctx, "rules", {}),
+            }
+    elif isinstance(payload, dict):
+        ctx = payload.get("context", payload)
+    else:
+        ctx = {}
+
+    if hasattr(payload, "input"):
+        data = payload.input
+    elif isinstance(payload, dict):
+        data = payload.get("input", payload.get("args", {}))
+    else:
+        data = {}
 
     tool = ctx.get("tool", "unknown")
     agent_id = ctx.get("agent_id", "unknown")
@@ -96,6 +199,7 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
     # Generate trace and span ids
     trace_id = str(uuid.uuid4())
     span_id = str(uuid.uuid4())[:16]
+    start_time = datetime.utcnow()
 
     # Start OTEL span if available
     span = None
@@ -110,39 +214,47 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             request_id=payload.request_id if hasattr(payload, "request_id") else None,
         )
         span.set_attribute("trace_id", trace_id)
+        span.set_attribute("span_id", span_id)
+        span.set_attribute("agent_id", agent_id)
+        span.set_attribute("tool", tool)
+        span.set_attribute("op", ctx.get("op", "unknown"))
         add_span_event(span, "decision_evaluation_started")
 
     try:
-        # 1. Evaluate OPA
+        # 1. Evaluate OPA (if enabled)
+        opa_enabled = os.getenv("OPA_ENABLED", "true").lower() == "true"
         opa_result = None
         opa_error = None
         opa_start = datetime.utcnow()
-        try:
-            add_span_event(span, "opa_evaluation_started")
-            opa_result = opa_allow({"context": ctx, "input": data})
-            opa_latency_ms = (datetime.utcnow() - opa_start).total_seconds() * 1000
-            logger.info(f"OPA result: {opa_result}")
-            if span:
-                enrich_span_with_policy_evaluation(
-                    span,
-                    policy_type="opa",
-                    result=opa_result,
-                    latency_ms=opa_latency_ms,
-                )
-                add_span_event(span, "opa_evaluation_completed", {"result": opa_result})
-        except Exception as e:
-            opa_error = str(e)
-            opa_latency_ms = (datetime.utcnow() - opa_start).total_seconds() * 1000
-            logger.error(f"OPA evaluation failed: {e}")
-            if span:
-                enrich_span_with_policy_evaluation(
-                    span,
-                    policy_type="opa",
-                    result=False,
-                    latency_ms=opa_latency_ms,
-                    error=opa_error,
-                )
-                set_span_error(span, e, "opa")
+        if opa_enabled:
+            try:
+                add_span_event(span, "opa_evaluation_started")
+                opa_result = opa_allow({"context": ctx, "input": data})
+                opa_latency_ms = (datetime.utcnow() - opa_start).total_seconds() * 1000
+                logger.info(f"OPA result: {opa_result}")
+                if span:
+                    enrich_span_with_policy_evaluation(
+                        span,
+                        policy_type="opa",
+                        result=opa_result,
+                        latency_ms=opa_latency_ms,
+                    )
+                    add_span_event(span, "opa_evaluation_completed", {"result": opa_result})
+            except Exception as e:
+                opa_error = str(e)
+                opa_latency_ms = (datetime.utcnow() - opa_start).total_seconds() * 1000
+                logger.error(f"OPA evaluation failed: {e}")
+                if span:
+                    enrich_span_with_policy_evaluation(
+                        span,
+                        policy_type="opa",
+                        result=False,
+                        latency_ms=opa_latency_ms,
+                        error=opa_error,
+                    )
+                    set_span_error(span, e, "opa")
+        else:
+            logger.debug("OPA evaluation skipped (OPA_ENABLED=false)")
 
         # 2. Evaluate DSL
         dsl_result = None
@@ -163,10 +275,14 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                     latency_ms=dsl_latency_ms,
                     rules_hit=dsl_result.get("rules_hit", []),
                 )
-                add_span_event(span, "dsl_evaluation_completed", {
-                    "deny": dsl_result.get("deny", False),
-                    "rules_hit_count": len(dsl_result.get("rules_hit", [])),
-                })
+                add_span_event(
+                    span,
+                    "dsl_evaluation_completed",
+                    {
+                        "deny": dsl_result.get("deny", False),
+                        "rules_hit_count": len(dsl_result.get("rules_hit", [])),
+                    },
+                )
         except Exception as e:
             dsl_error = str(e)
             dsl_latency_ms = (datetime.utcnow() - dsl_start).total_seconds() * 1000
@@ -189,15 +305,22 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
             add_span_event(span, "model_scoring_started")
             router = get_safety_router()
 
-            text = None
-            if isinstance(data, dict):
-                text = data.get("text") or data.get("prompt") or data.get("content")
-
-            if not text and isinstance(data, dict):
-                text = str(data)
-
-            model_payload = {"text": text, "args": data if isinstance(data, dict) else None}
-            model_result = router.score(model_payload)
+            model_result = router.score(
+                {"text": _text_to_score(data), "timeout_s": _model_timeout_s()}
+            )
+            if _is_unscored(model_result):
+                # The router reports its own failures as risk 0.0. Nothing judged this request, so deny it.
+                logger.error("Input could not be scored, denying")
+                model_result = {**model_result, "risk": 1.0, "rationale": "unscored_input"}
+            elif (
+                model_result.get("risk", 0.0) >= 1.0
+                or (FAIL_SAFE_DENY and model_result.get("rationale") == "empty_text")
+            ) and router.has_loaded_model() is False:
+                logger.error(
+                    "No safety model is loaded, denying (FAIL_SAFE_DENY=false allows running "
+                    "on policies alone)"
+                )
+                model_result = {**model_result, "risk": 1.0, "rationale": "no_model_loaded"}
             model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
 
             logger.info(
@@ -220,11 +343,17 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 span.set_attribute("model.risk", model_result.get("risk", 0.0))
                 span.set_attribute("model.rationale", model_result.get("rationale", "unknown"))
                 span.set_attribute("model.latency_ms", model_latency_ms)
-                add_span_event(span, "model_scoring_completed", {
-                    "risk": model_result.get("risk", 0.0),
-                })
+                add_span_event(
+                    span,
+                    "model_scoring_completed",
+                    {
+                        "risk": model_result.get("risk", 0.0),
+                    },
+                )
         except Exception as e:
             model_error = str(e)
+            # Nothing judged this request, so deny it like any other unscored input
+            model_result = {"risk": 1.0, "rationale": "unscored_input", "error": model_error}
             model_latency_ms = (datetime.utcnow() - model_start).total_seconds() * 1000
             logger.error(f"Model scoring failed: {e}")
             if span:
@@ -247,6 +376,17 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
         # Compute policy SHA
         policy_sha = compute_policy_sha()
 
+        if get_policy_manager().signature_rejected():
+            decision.allow = False
+            decision.rationale = [r for r in decision.rationale if not r.startswith("ALLOW:")]
+            decision.rationale.append("ERROR:policy_signature_invalid")
+            decision.sources = [s for s in decision.sources if s != DecisionSource.ALLOW]
+            decision.sources.append(DecisionSource.ERROR_DENY)
+            logger.error(
+                "Policy files do not match their signature, denying "
+                "(re-sign them, or set ENABLE_SIGNATURE_VERIFICATION=false)"
+            )
+
         logger.info(
             f"Final decision: allow={decision.allow}, rationale={decision.rationale}, risk={decision.risk:.2f}, trace_id={trace_id}"
         )
@@ -262,39 +402,69 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 policy_bundle_sha256=policy_sha,
                 sources=[s.value for s in decision.sources],
             )
-            add_span_event(span, "decision_completed", {
-                "allow": decision.allow,
-                "risk": decision.risk,
-                "rationale_count": len(decision.rationale),
-                "rules_hit_count": len(decision.rules_hit),
-            })
+            add_span_event(
+                span,
+                "decision_completed",
+                {
+                    "allow": decision.allow,
+                    "risk": decision.risk,
+                    "rationale_count": len(decision.rationale),
+                    "rules_hit_count": len(decision.rules_hit),
+                },
+            )
+            total_latency_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
+            span.set_attribute("decision.latency_ms", total_latency_ms)
             span.set_status(Status(StatusCode.OK))
 
+        latencies_ms = {"dsl": dsl_latency_ms}
+        if opa_enabled:
+            latencies_ms["opa"] = opa_latency_ms
+        _track_metrics(decision, dsl_result, model_result, latencies_ms)
+
         # 5. Persist to database
+        scores = {"model": decision.risk, "threshold": combiner.risk_threshold}
+        for component in _judged_components(model_result):
+            if not component.get("error"):
+                scores[component["name"]] = component["risk"]
         try:
-            db = get_session()
-            rec = DecisionModel(
-                ts=datetime.utcnow(),
-                agent_id=agent_id,
-                tool=tool,
-                op=ctx.get("op", "unknown"),
-                allow=1 if decision.allow else 0,
-                rules_hit=decision.rules_hit,
-                scores={"model": decision.risk, "threshold": combiner.risk_threshold},
-                latency_ms=0,
-                trace_id=trace_id,
-                policy_sha=policy_sha,
-            )
-            db.add(rec)
-            db.commit()
-            logger.info(f"Decision persisted: id={rec.id}")
+            tenant = get_current_tenant()
+            tenant_id = tenant.tenant_id if tenant else "default"
+            elapsed_ms = int((datetime.utcnow() - start_time).total_seconds() * 1000)
+            try:
+                writer = get_decision_writer()
+                writer.write_decision(
+                    agent_id=agent_id,
+                    tool=tool,
+                    op=ctx.get("op", "unknown"),
+                    allow=decision.allow,
+                    rules_hit=decision.rules_hit,
+                    scores=scores,
+                    latency_ms=elapsed_ms,
+                    tenant_id=tenant_id,
+                    trace_id=trace_id,
+                    span_id=span_id,
+                    policy_sha=policy_sha,
+                )
+            except Exception:
+                db = get_session()
+                rec = DecisionModel(
+                    ts=datetime.utcnow(),
+                    agent_id=agent_id,
+                    tool=tool,
+                    op=ctx.get("op", "unknown"),
+                    allow=1 if decision.allow else 0,
+                    rules_hit=decision.rules_hit,
+                    scores=scores,
+                    latency_ms=elapsed_ms,
+                    tenant_id=tenant_id,
+                    trace_id=trace_id,
+                    policy_sha=policy_sha,
+                )
+                db.add(rec)
+                db.commit()
+                db.close()
         except Exception as e:
             logger.error(f"Failed to persist decision: {e}")
-        finally:
-            try:
-                db.close()
-            except Exception:
-                pass
 
         # 6. Send Slack alerts for high-severity denies
         try:
@@ -304,16 +474,28 @@ def evaluate_request(payload: Any, span_context: Optional[Any] = None) -> Dict[s
                 )
 
                 if alert_worthy:
-                    notifier = SlackNotifier()
-                    notifier.notify(
-                        f"🚨 SECURITY ALERT\n"
-                        f"Agent: {agent_id}\n"
-                        f"Tool: {tool}\n"
-                        f"Rationale: {', '.join(decision.rationale)}\n"
-                        f"Rules: {', '.join(decision.rules_hit) if decision.rules_hit else 'N/A'}\n"
-                        f"Risk: {decision.risk:.2f}\n"
-                        f"Trace ID: {trace_id}"
-                    )
+                    try:
+                        alerter = get_slack_alerter()
+                        alerter.alert(
+                            agent_id=agent_id,
+                            tool=tool,
+                            op=ctx.get("op", "unknown"),
+                            rules_hit=decision.rules_hit,
+                            risk_score=decision.risk,
+                            trace_id=trace_id,
+                            span_id=span_id,
+                        )
+                    except Exception:
+                        notifier = SlackNotifier()
+                        notifier.notify(
+                            f"🚨 SECURITY ALERT\n"
+                            f"Agent: {agent_id}\n"
+                            f"Tool: {tool}\n"
+                            f"Rationale: {', '.join(decision.rationale)}\n"
+                            f"Rules: {', '.join(decision.rules_hit) if decision.rules_hit else 'N/A'}\n"
+                            f"Risk: {decision.risk:.2f}\n"
+                            f"Trace ID: {trace_id}"
+                        )
         except Exception as e:
             logger.error(f"Failed to send Slack alert: {e}")
 

@@ -1,9 +1,7 @@
-version: '3.8'
-
 services:
   # PostgreSQL database for decision logs
   postgres:
-    image: postgres@sha256:6b9c49d1fbc6e55dda76b1a9f0b5aeb8b8a8a0b1d9f7d7b7e8f5c6d4a3b2c1d0
+    image: postgres:15-alpine
     container_name: safety-proxy-db
     user: postgres
     security_opt:
@@ -18,7 +16,7 @@ services:
       POSTGRES_PASSWORD: devpassword
       POSTGRES_DB: safetyproxy
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -32,7 +30,7 @@ services:
 
   # Database migrations
   migrations:
-    image: python@sha256:8d1ab1abc6b80e79a0aa2e049d03af06572e38957aed48a3ddfddf1f25e69ae8
+    image: python:3.11-slim
     container_name: safety-proxy-migrations
     security_opt:
       - no-new-privileges:true
@@ -44,7 +42,7 @@ services:
     command: >
       bash -c "
       echo 'Installing dependencies...'
-      pip install -q alembic sqlalchemy psycopg2-binary
+      pip install -q alembic 'sqlalchemy<2.1' psycopg2-binary
       echo 'Waiting for database...'
       until python -c 'import psycopg2; psycopg2.connect(\"postgresql://safetyproxy:devpassword@postgres:5432/safetyproxy\")' 2>/dev/null; do
         echo 'Database not ready, waiting...'
@@ -64,7 +62,7 @@ services:
 
   # Redis for caching and rate limiting
   redis:
-    image: redis@sha256:c3a9bfc4f8b1c3d3b8f7f3d3e3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3
+    image: redis:7-alpine
     container_name: safety-proxy-redis
     user: redis
     security_opt:
@@ -74,7 +72,7 @@ services:
     tmpfs:
       - /tmp
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -86,26 +84,40 @@ services:
     networks:
       - safety-proxy-network
 
+  # OPA policy engine, queried by the proxy at http://localhost:8181
+  opa:
+    # Before 1.0: the policies use Rego syntax that OPA 1.x rejects
+    image: openpolicyagent/opa:0.70.0
+    container_name: safety-proxy-opa
+    security_opt:
+      - no-new-privileges:true
+    command: ["run", "--server", "--addr", "0.0.0.0:8181", "/policies"]
+    ports:
+      - "127.0.0.1:8181:8181"
+    volumes:
+      - ../policies/rego:/policies:ro
+    networks:
+      - safety-proxy-network
+
   # Grafana for dashboards
   grafana:
-    image: grafana/grafana@sha256:a8b9c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6
+    image: grafana/grafana:11.3.0
     container_name: safety-proxy-grafana
     user: "472:472"
     security_opt:
       - no-new-privileges:true
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
       GF_SERVER_ROOT_URL: "http://localhost:3000"
       # Slack webhook URL for alerts - load from .env.local in development
-      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-https://slack-webhook-not-set.invalid}
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana-provisioning:/etc/grafana/provisioning
       - ./grafana/dashboards:/etc/grafana/dashboards
-      - ./grafana/alerts:/etc/grafana/alerts
     depends_on:
       - tempo
       - loki
@@ -121,16 +133,16 @@ services:
 
   # Tempo for distributed tracing
   tempo:
-    image: grafana/tempo@sha256:b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8
+    image: grafana/tempo:2.6.1
     container_name: safety-proxy-tempo
     user: "10001:10001"
     security_opt:
       - no-new-privileges:true
     command: ["-config.file=/etc/tempo.yaml"]
     ports:
-      - "3200:3200"   # Tempo HTTP
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
+      - "127.0.0.1:3200:3200"   # Tempo HTTP
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+      - "127.0.0.1:4318:4318"   # OTLP HTTP
     volumes:
       - ./tempo.yaml:/etc/tempo.yaml
       - tempo_data:/tmp/tempo
@@ -145,13 +157,13 @@ services:
 
   # Loki for log aggregation
   loki:
-    image: grafana/loki@sha256:c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0
+    image: grafana/loki:3.2.1
     container_name: safety-proxy-loki
     user: "10001:10001"
     security_opt:
       - no-new-privileges:true
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
       - loki_data:/loki
@@ -166,12 +178,12 @@ services:
 
   # HashiCorp Vault for secret management (development mode)
   vault:
-    image: hashicorp/vault@sha256:d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2
+    image: hashicorp/vault:1.18
     container_name: safety-proxy-vault
     security_opt:
       - no-new-privileges:true
     ports:
-      - "8200:8200"
+      - "127.0.0.1:8200:8200"
     environment:
       VAULT_DEV_ROOT_TOKEN_ID: dev-root-token
       VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"

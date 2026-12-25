@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, Index, Integer, String
+from sqlalchemy import DDL, JSON, Boolean, Column, DateTime, Index, Integer, String, event
 from sqlalchemy.ext.declarative import declarative_base
 
 Base = declarative_base()
@@ -11,7 +11,7 @@ class Decision(Base):
 
     Records every decision made by the safety proxy with full context
     for audit, analysis, and compliance purposes.
-    
+
     Multi-tenant support: tenant_id provides data partitioning.
     """
 
@@ -19,7 +19,9 @@ class Decision(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ts = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-    tenant_id = Column(String, nullable=False, default="default", index=True)  # Tenant for data partitioning
+    tenant_id = Column(
+        String, nullable=False, default="default", index=True
+    )  # Tenant for data partitioning
     agent_id = Column(String, nullable=True, index=True)
     tool = Column(String, nullable=True, index=True)
     op = Column(String, nullable=True)
@@ -41,3 +43,11 @@ class Decision(Base):
         Index("idx_ts_allow", "ts", "allow"),  # Legacy index
         Index("idx_trace_span", "trace_id", "span_id"),  # Trace correlation
     )
+
+
+# Migration 003 adds this view for Grafana. PostgreSQL will not drop the table while it exists.
+event.listen(
+    Decision.__table__,
+    "before_drop",
+    DDL("DROP VIEW IF EXISTS decision_logs").execute_if(dialect="postgresql"),
+)

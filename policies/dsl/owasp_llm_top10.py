@@ -14,7 +14,7 @@ This module provides comprehensive coverage of all OWASP LLM Top-10 categories:
 """
 
 import re
-from typing import Any, Dict, List, Optional, Pattern
+from typing import Any, Dict, List, Pattern
 
 # Precompile all regex patterns at module load time for performance
 _COMPILED_PATTERNS: Dict[str, Pattern] = {}
@@ -427,58 +427,60 @@ def _get_field(obj: Dict[str, Any], path: str) -> Any:
 def _check_special_conditions(rule: Dict[str, Any], payload: Dict[str, Any]) -> bool:
     """Check special conditions that aren't simple regex matches."""
     check_type = rule.get("check")
-    
+
     if check_type == "length":
         val = _get_field(payload, rule["field"])
         if val and isinstance(val, str):
             return len(val) > rule.get("threshold", 10000)
-    
+
     elif check_type == "missing_checksum":
         model_source = _get_field(payload, "input.model_source")
         checksum = _get_field(payload, "input.checksum")
         return model_source and model_source != "" and not checksum
-    
+
     elif check_type == "contains_all":
         permissions = _get_field(payload, rule["field"])
         if isinstance(permissions, list):
             return "all" in permissions
-    
+
     elif check_type == "missing_validation":
         plugin_name = _get_field(payload, "input.plugin_name")
         validates = _get_field(payload, "input.plugin_validates_input")
         return plugin_name and plugin_name != "" and not validates
-    
+
     elif check_type == "unrestricted_network":
         tool = _get_field(payload, "input.tool")
         allowed_domains = _get_field(payload, "input.allowed_domains")
         return tool == "network_request" and not allowed_domains
-    
+
     elif check_type == "critical_no_oversight":
         decision_type = _get_field(payload, "input.decision_type")
         oversight = _get_field(payload, "input.human_oversight_required")
         return decision_type == "critical" and not oversight
-    
+
     elif check_type == "missing_disclaimer":
         disclaimer = _get_field(payload, "input.disclaimer_present")
         return not disclaimer
-    
+
     elif check_type == "excessive_queries":
         query_count = _get_field(payload, "input.query_count")
         time_window = _get_field(payload, "input.time_window_seconds")
         if query_count and time_window:
-            return query_count > rule.get("threshold", 1000) and time_window < rule.get("time_window", 60)
-    
+            return query_count > rule.get("threshold", 1000) and time_window < rule.get(
+                "time_window", 60
+            )
+
     return False
 
 
 def evaluate(ctx: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
     """
     Evaluate OWASP LLM Top-10 DSL rules against incoming data.
-    
+
     Args:
         ctx: Context information (agent_id, tool, op, etc.)
         data: Input data to evaluate
-    
+
     Returns:
         Dictionary containing:
         - deny: bool - whether to deny the request
@@ -489,13 +491,13 @@ def evaluate(ctx: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
     rules_hit: List[str] = []
     details = []
     owasp_categories = set()
-    
+
     # Combine context and data into payload
     payload = {"input": data, "context": ctx}
-    
+
     for rule in ALL_RULES:
         matched = False
-        
+
         # Check regex-based rules (using precompiled patterns)
         if "regex" in rule:
             val = _get_field(payload, rule["field"])
@@ -509,26 +511,28 @@ def evaluate(ctx: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
                             matched = True
                     else:
                         matched = True
-        
+
         # Check special condition rules (without regex)
         elif "check" in rule:
             if _check_special_conditions(rule, payload):
                 matched = True
-        
+
         if matched:
             rules_hit.append(rule["id"])
-            details.append({
-                "rule": rule["id"],
-                "desc": rule["description"],
-                "severity": rule["severity"],
-                "owasp": rule.get("owasp", "unknown"),
-            })
+            details.append(
+                {
+                    "rule": rule["id"],
+                    "desc": rule["description"],
+                    "severity": rule["severity"],
+                    "owasp": rule.get("owasp", "unknown"),
+                }
+            )
             if "owasp" in rule:
                 owasp_categories.add(rule["owasp"])
-    
+
     # Deny if any high severity violations
     deny = any(d["severity"] == "high" for d in details)
-    
+
     return {
         "deny": deny,
         "rules_hit": rules_hit,

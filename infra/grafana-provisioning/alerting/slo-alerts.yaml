@@ -1,0 +1,132 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: Safety-Proxy SLO Alerts
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: latency_slo_breach
+        title: Latency SLO Breach
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms) as p95_latency
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 150
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: NoData
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          description: "P95 latency is {{ $values.B.Value | printf \"%.2f\" }}ms, exceeding the SLO threshold of 150ms"
+          summary: "Latency SLO breach detected"
+          runbook_url: "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/blob/main/docs/RUNBOOK.md"
+        labels:
+          severity: warning
+          slo: latency
+          team: safety-proxy
+
+      - uid: denial_spike_alert
+        title: Suspicious Spike in Denials
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: postgres
+            model:
+              intervalMs: 1000
+              maxDataPoints: 43200
+              rawSql: |
+                SELECT 
+                  NOW() as time,
+                  COUNT(*) as deny_count
+                FROM decision_logs
+                WHERE timestamp > NOW() - INTERVAL '5 minutes'
+                  AND decision = 'deny'
+              refId: A
+              format: time_series
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    params:
+                      - 100
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  type: query
+              refId: C
+        noDataState: NoData
+        execErrState: OK
+        for: 1m
+        annotations:
+          description: "{{ $values.B.Value }} requests denied in the last 5 minutes - possible attack in progress"
+          summary: "Suspicious spike in denied requests detected"
+          runbook_url: "https://github.com/StanchPillow55/Safety-Proxy-MCP-Tools/blob/main/docs/RUNBOOK.md"
+        labels:
+          severity: info
+          component: security
+          team: safety-proxy

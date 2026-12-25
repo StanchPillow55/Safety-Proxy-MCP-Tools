@@ -30,6 +30,8 @@ except ImportError:
     OTEL_AVAILABLE = False
     trace = None
 
+from proxy import metrics
+
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__) if OTEL_AVAILABLE else None
 
@@ -98,12 +100,15 @@ class CircuitBreaker:
         """Transition circuit to OPEN state."""
         self.state = CircuitState.OPEN
         self.last_failure_time = time.time()
+        metrics.update_circuit_breaker_state(self.name, 1)
+        metrics.track_circuit_breaker_trip(self.name, "failure_threshold")
         logger.warning(f"Circuit breaker '{self.name}' opened after {self.failure_count} failures")
 
     def _transition_to_half_open(self) -> None:
         """Transition circuit to HALF_OPEN state."""
         self.state = CircuitState.HALF_OPEN
         self.success_count = 0
+        metrics.update_circuit_breaker_state(self.name, 2)
         logger.info(f"Circuit breaker '{self.name}' half-open, testing recovery")
 
     def _transition_to_closed(self) -> None:
@@ -111,6 +116,7 @@ class CircuitBreaker:
         self.state = CircuitState.CLOSED
         self.failure_count = 0
         self.success_count = 0
+        metrics.update_circuit_breaker_state(self.name, 0)
         logger.info(f"Circuit breaker '{self.name}' closed, service recovered")
 
     def _should_attempt_reset(self) -> bool:

@@ -7,7 +7,7 @@ Python client library for integrating with Safety-Proxy MCP (Model Context Proto
 __version__ = "1.0.0"
 
 from .client import SafetyProxyClient, ToolCallBlockedError
-from .types import MCPRequest, MCPResponse, SafetyScore, Decision
+from .types import Decision, MCPRequest, MCPResponse, SafetyScore
 
 __all__ = [
     "SafetyProxyClient",

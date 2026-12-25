@@ -9,20 +9,19 @@ Tests cover:
 - API key validation
 """
 
-import pytest
 import time
-from datetime import datetime
-from unittest.mock import Mock, patch, MagicMock
+
+import pytest
 
 from proxy.tenancy import (
     TenantConfig,
-    TenantManager,
     TenantContext,
+    TenantManager,
     get_current_tenant,
-    set_current_tenant,
-    require_tenant,
-    get_tenant_rate_limit_key,
     get_tenant_quota_key,
+    get_tenant_rate_limit_key,
+    require_tenant,
+    set_current_tenant,
 )
 
 
@@ -158,7 +157,8 @@ class TestTenantManager:
 
         # Create test config
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -178,7 +178,8 @@ tenants:
     api_keys:
       - key-b-1
     rate_limit_rpm: 100
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -204,12 +205,14 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     api_keys: []
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -225,7 +228,8 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -235,7 +239,8 @@ tenants:
     name: Tenant B
     api_keys:
       - test-api-key-b
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -268,14 +273,16 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     enabled: false
     api_keys:
       - key-a
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -290,7 +297,8 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -300,7 +308,8 @@ tenants:
     name: Tenant B
     enabled: false
     api_keys: []
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -318,14 +327,16 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     api_keys: []
     allowed_tools:
       - read_file
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
         tenant = manager.get_tenant_by_id("tenant-a")
@@ -403,7 +414,8 @@ class TestTenantIsolation:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -413,7 +425,8 @@ tenants:
     name: Tenant B
     api_keys:
       - key-b
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -432,7 +445,8 @@ tenants:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -444,7 +458,8 @@ tenants:
     api_keys: []
     allowed_tools:
       - write_file
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -595,18 +610,21 @@ class TestTenantConfiguration:
         monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
 
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
     api_keys: []
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
         assert len(manager.tenants) == 1
 
         # Update config
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: tenant-a
     name: Tenant A
@@ -614,7 +632,8 @@ tenants:
   - tenant_id: tenant-b
     name: Tenant B
     api_keys: []
-""")
+"""
+        )
 
         manager.reload_tenants()
         assert len(manager.tenants) == 2
@@ -629,7 +648,8 @@ class TestIntegrationScenarios:
 
         # Setup tenants
         config_file = tmp_path / "tenants.yaml"
-        config_file.write_text("""
+        config_file.write_text(
+            """
 tenants:
   - tenant_id: acme-corp
     name: ACME Corporation
@@ -649,7 +669,8 @@ tenants:
     allowed_tools:
       - read_file
     contact_email: admin@contoso.com
-""")
+"""
+        )
 
         manager = TenantManager(config_path=str(config_file))
 
@@ -681,3 +702,97 @@ tenants:
         # Cross-tenant isolation
         assert not acme.has_api_key("contoso-api-key-456")
         assert not contoso.has_api_key("acme-api-key-123")
+
+
+class TestTenantsOverHTTP:
+    """Multi-tenancy as the running proxy applies it."""
+
+    CONFIG = """
+tenants:
+  - tenant_id: acme
+    api_keys: [acme-key]
+    allowed_tools: [read_file]
+    rate_limit_rpm: 60
+    rate_limit_burst: 1
+  - tenant_id: other
+    api_keys: [other-key]
+  - tenant_id: locked
+    api_keys: [locked-key]
+    allowed_tools: []
+  - tenant_id: gone
+    enabled: false
+    api_keys: [gone-key]
+"""
+
+    @pytest.fixture
+    def call(self, tmp_path, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        import proxy.config
+        import proxy.tenancy
+        from proxy.main import app
+
+        path = tmp_path / "tenants.yaml"
+        path.write_text(self.CONFIG)
+        # These tests share a tenant with a burst of 1, so a running Redis would answer 429
+        monkeypatch.setattr(
+            "proxy.middleware.limits.LimitsMiddleware._check_rate_limit",
+            lambda *args: {"allowed": True},
+        )
+        monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
+        monkeypatch.setenv("AGENT_ALLOWLIST_PATH", "tests/fixtures/gateway_allowlist.yaml")
+        monkeypatch.setattr(proxy.config, "_limits_config", None)
+        monkeypatch.setattr(proxy.tenancy, "_tenant_manager", TenantManager(str(path)))
+
+        def send(key, tool="read_file"):
+            headers = {"X-API-Key": key} if key else {}
+            body = {"agent_id": "a1", "tool": tool, "op": "read", "args": {"path": "a.txt"}}
+            return TestClient(app).post("/v1/invoke", headers=headers, json=body)
+
+        yield send
+        proxy.config._limits_config = None
+
+    @pytest.mark.parametrize("key", [None, "", "wrong", "gone-key"])
+    def test_unknown_or_disabled_key_is_refused(self, call, key):
+        assert call(key).status_code == 401
+
+    def test_tenant_allowlist(self, call):
+        assert call("acme-key").status_code == 200
+        assert call("acme-key", tool="write_file").status_code == 403
+        assert call("other-key", tool="write_file").status_code == 200
+        assert call("locked-key").status_code == 403
+
+    def test_audit_row_carries_the_tenant(self, call, monkeypatch):
+        rows = []
+
+        class Writer:
+            def write_decision(self, **row):
+                rows.append(row)
+
+        monkeypatch.setattr("proxy.decision_engine.get_decision_writer", Writer)
+        call("acme-key")
+        call("other-key")
+        assert [row["tenant_id"] for row in rows] == ["acme", "other"]
+
+
+def test_tenant_rate_limit_uses_its_own_bucket():
+    from unittest.mock import MagicMock
+
+    from proxy.config import LimitsConfig
+    from proxy.middleware.limits import LimitsMiddleware
+
+    middleware = LimitsMiddleware(MagicMock(), config=LimitsConfig())
+    redis = middleware.redis_client = MagicMock()
+    redis.pipeline.return_value.execute.return_value = [("0", str(time.time())), None]
+    tenant = TenantConfig(tenant_id="acme", name="Acme", rate_limit_rpm=6, rate_limit_burst=1)
+
+    result = middleware._check_rate_limit("a1", tenant)
+
+    assert result["allowed"] is False and result["limit"] == 6
+    assert redis.pipeline.return_value.hmget.call_args[0][0] == "rate_limit:tenant:acme:agent:a1"
+
+
+def test_example_config_loads(monkeypatch):
+    monkeypatch.setenv("MULTI_TENANT_ENABLED", "true")
+    manager = TenantManager("config/tenants.yaml.example")
+    assert "acme-corp" in manager.tenants

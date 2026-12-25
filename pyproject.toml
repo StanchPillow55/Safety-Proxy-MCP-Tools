@@ -33,6 +33,11 @@ exclude = [
 
 [tool.ruff.per-file-ignores]
 "__init__.py" = ["F401"]  # Allow unused imports in __init__.py
+"scripts/test_metrics.py" = ["F401"]  # Imports are the check
+"tests/test_contract.py" = ["F401"]  # Import probes an optional package
+"scripts/reconcile_usage.py" = ["E402"]  # Needs sys.path set first
+"scripts/ttl_job.py" = ["E402"]  # Needs sys.path set first
+"sdk/python/examples/*" = ["E402"]  # Needs sys.path set first
 
 [tool.mypy]
 python_version = "3.11"

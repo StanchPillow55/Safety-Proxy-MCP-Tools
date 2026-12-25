@@ -11,6 +11,18 @@ engine = create_engine(
     DATABASE_URL,
     connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {},
 )
+
+if DATABASE_URL.startswith("sqlite"):
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.close()
+
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -32,7 +44,6 @@ def get_database_url() -> str:
 def has_table(table_name: str) -> bool:
     """Return True if the given table exists in the configured database."""
     try:
-        engine, _ = _ensure_engine()
         from sqlalchemy import inspect
 
         inspector = inspect(engine)

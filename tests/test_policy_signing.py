@@ -14,7 +14,7 @@ import base64
 import json
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -94,8 +94,8 @@ class TestPolicySigning:
         from sign_policy import (
             compute_bundle_hash,
             load_policy_files,
-            sign_bundle,
             save_signature_metadata,
+            sign_bundle,
         )
 
         # Load policy files
@@ -180,8 +180,8 @@ class TestPolicyVerification:
         from sign_policy import (
             compute_bundle_hash,
             load_policy_files,
-            sign_bundle,
             save_signature_metadata,
+            sign_bundle,
         )
 
         # Set public key in environment
@@ -193,9 +193,7 @@ class TestPolicyVerification:
         )
         bundle_hash = compute_bundle_hash(rego_files, dsl_files)
         signature = sign_bundle(bundle_hash, ed25519_keypair["private_key"])
-        save_signature_metadata(
-            temp_policy_dirs["artifacts_dir"], bundle_hash, signature, "test"
-        )
+        save_signature_metadata(temp_policy_dirs["artifacts_dir"], bundle_hash, signature, "test")
 
         # Create PolicyManager and verify
         policy_manager = PolicyManager(

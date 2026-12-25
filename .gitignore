@@ -37,3 +37,21 @@ models/*.pt
 # Databases
 *.db
 *.sqlite
+*.db-shm
+*.db-wal
+
+# Secrets
+.env.*
+!.env.example
+private_keys.json
+credentials.json
+service-account.json
+*.key
+*.pem
+
+# Node SDK
+node_modules/
+sdk/node/dist/
+
+# Tenant API keys
+config/tenants.yaml

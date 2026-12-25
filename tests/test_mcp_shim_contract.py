@@ -17,9 +17,9 @@ import sys
 from unittest.mock import Mock, patch
 
 import pytest
-
-# Import Flask for fake proxy server
-from flask import Flask, jsonify, request
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -46,16 +46,16 @@ class FakeProxyServer:
     """Fake Safety-Proxy server for contract testing."""
 
     def __init__(self):
-        self.app = Flask(__name__)
+        self.app = FastAPI()
         self.call_history = []
         self.allow_all = True
         self.deny_rules = []
 
         # Register routes
-        @self.app.route("/mcp/call", methods=["POST"])
-        def mcp_call():
+        @self.app.post("/mcp/call")
+        async def mcp_call(request: Request):
             # Record call
-            payload = request.json
+            payload = await request.json()
             headers = dict(request.headers)
 
             self.call_history.append({"payload": payload, "headers": headers})
@@ -65,27 +65,25 @@ class FakeProxyServer:
 
             # Check if should deny
             if not self.allow_all:
-                return (
-                    jsonify(
-                        {
-                            "allow": False,
-                            "rationale": ["Policy denied"],
-                            "rules_hit": self.deny_rules,
-                            "risk": 0.9,
-                            "trace_id": trace_id,
-                        }
-                    ),
-                    403,
+                return JSONResponse(
+                    {
+                        "allow": False,
+                        "rationale": ["Policy denied"],
+                        "rules_hit": self.deny_rules,
+                        "risk": 0.9,
+                        "trace_id": trace_id,
+                    },
+                    status_code=403,
                 )
 
             # Allow response
-            response = jsonify(
+            response = JSONResponse(
                 {"allow": True, "rationale": [], "rules_hit": [], "risk": 0.1, "trace_id": trace_id}
             )
 
             response.headers["X-Trace-ID"] = trace_id
 
-            return response, 200
+            return response
 
     def set_deny_mode(self, rules=None):
         """Set proxy to deny mode."""
@@ -110,14 +108,13 @@ class FakeProxyServer:
 def fake_proxy():
     """Fixture providing a fake proxy server."""
     server = FakeProxyServer()
-    server.app.testing = True
     return server
 
 
 @pytest.fixture
 def fake_proxy_client(fake_proxy):
     """Fixture providing a test client for fake proxy."""
-    return fake_proxy.app.test_client()
+    return TestClient(fake_proxy.app)
 
 
 class TestImmutability:
@@ -255,7 +252,7 @@ class TestImmutability:
             )
 
             # Call proxy
-            result = shim._call_proxy(envelope)
+            shim._call_proxy(envelope)
 
             # Verify args unchanged
             post_hash = compute_args_hash(tool_args)
@@ -367,7 +364,7 @@ class TestProxiedTool:
             pre_hash = compute_args_hash(tool_args)
 
             # Call wrapped tool
-            result = wrapped_tool(**tool_args)
+            wrapped_tool(**tool_args)
 
             # Verify args unchanged
             post_hash = compute_args_hash(tool_args)

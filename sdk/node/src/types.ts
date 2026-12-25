@@ -52,6 +52,8 @@ export interface MCPRequest {
 export interface MCPResponse {
   /** Policy decision */
   decision: Decision | string;
+  /** True only when the call may go ahead */
+  allow: boolean;
   /** Tool execution result (if allowed) */
   result?: Record<string, any>;
   /** Human-readable reason (if denied) */

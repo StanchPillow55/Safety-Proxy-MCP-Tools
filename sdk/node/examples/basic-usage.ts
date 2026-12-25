@@ -84,7 +84,7 @@ async function exampleBlockedOperations() {
         console.log('  ✓ Blocked as expected!');
         console.log('  Reason:', error.reason);
         console.log('  Rules hit:', error.rulesHit);
-        console.log('  Model scores:', error.modelScores);
+        console.log('  Rules hit:', error.rulesHit);
       } else {
         console.log('  ✗ Unexpected error:', error);
       }
@@ -217,7 +217,7 @@ async function main() {
   console.log('Safety-Proxy Node.js SDK - Basic Usage Examples');
   console.log('='.repeat(60));
   console.log('\nNote: Make sure Safety-Proxy is running at http://127.0.0.1:8000');
-  console.log('Run: uvicorn proxy_server:app --host 0.0.0.0 --port 8000');
+  console.log('Run: python proxy_server.py');
   console.log();
 
   try {
@@ -228,7 +228,7 @@ async function main() {
   } catch (error) {
     console.error('\n✗ Fatal error:', error);
     console.error('\nIs Safety-Proxy running? Check:');
-    console.error('  curl http://localhost:8000/health');
+    console.error('  curl http://localhost:8000/healthz');
     process.exit(1);
   }
 

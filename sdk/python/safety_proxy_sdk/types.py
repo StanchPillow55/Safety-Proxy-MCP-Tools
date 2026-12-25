@@ -3,8 +3,8 @@ Type definitions for Safety-Proxy SDK.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, List
 from enum import Enum
+from typing import Any, Dict, List, Optional
 
 
 class Decision(str, Enum):
@@ -60,6 +60,7 @@ class MCPResponse:
     """MCP tool invocation response."""
 
     decision: Decision
+    allow: bool = False
     result: Optional[Dict[str, Any]] = None
     reason: Optional[str] = None
     rules_hit: List[str] = field(default_factory=list)

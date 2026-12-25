@@ -1,9 +1,8 @@
+import json
 import os
-import time
 from typing import Optional
 
 import httpx
-import httpx as _httpx
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -31,7 +30,8 @@ def rules_hit_explode(df: pd.DataFrame) -> pd.DataFrame:
     # rules_hit stored as JSON array; make counts by day
     if df.empty:
         return pd.DataFrame()
-    s = df["rules_hit"].apply(lambda x: x if isinstance(x, list) else [])
+    # SQLite returns JSON columns as text
+    s = df["rules_hit"].apply(lambda x: json.loads(x) if isinstance(x, str) else x or [])
     exploded = s.explode().dropna()
     rules = exploded.value_counts().rename_axis("rule").reset_index(name="count")
     return rules
@@ -62,42 +62,6 @@ def main():
     st.title("Safety Proxy — Ops UI")
 
     engine = get_engine()
-    # Ask local proxy for the database URL so UI connects to the same DB.
-    proxy_url = os.getenv("PROXY_URL", "http://localhost:8000")
-    db_url = None
-    try:
-        with _httpx.Client(timeout=2) as c:
-            r = c.get(proxy_url.rstrip("/") + "/internal/db-info")
-            if r.status_code == 200:
-                db_url = r.json().get("database_url")
-    except Exception:
-        db_url = None
-
-    if db_url:
-        # re-create engine bound to proxy DB
-        engine = get_engine(db_url)
-        # Wait for tables to exist (proxy may be starting and creating tables)
-        ready = False
-        timeout = 10
-        waited = 0
-        with st.spinner("Waiting for proxy DB to be ready..."):
-            while waited < timeout:
-                try:
-                    r = _httpx.get(proxy_url.rstrip("/") + "/internal/db-info", timeout=1)
-                    if r.status_code == 200 and r.json().get("tables_created"):
-                        ready = True
-                        break
-                except Exception:
-                    pass
-                time.sleep(1)
-                waited += 1
-        if not ready:
-            st.warning("Connected to proxy DB but tables not yet created. Try again in a moment.")
-    else:
-        st.info(
-            "Using local DATABASE_URL; set PROXY_URL to point to running proxy to use the same DB"
-        )
-
     st.sidebar.header("Filters")
     agent_id = st.sidebar.text_input("Agent ID")
     tool = st.sidebar.text_input("Tool")
@@ -117,9 +81,9 @@ def main():
         where_clauses.append("op = :op")
         params["op"] = op
     if allow_opt == "allow":
-        where_clauses.append("allow = 1")
+        where_clauses.append("allow")
     if allow_opt == "deny":
-        where_clauses.append("allow = 0")
+        where_clauses.append("NOT allow")
 
     where_clause = ""
     if where_clauses:
@@ -127,7 +91,7 @@ def main():
 
     st.sidebar.markdown("---")
     if st.sidebar.button("Refresh"):
-        st.experimental_rerun()
+        st.rerun()
 
     df = query_decisions(engine, where_clause=where_clause, params=params, limit=limit)
 

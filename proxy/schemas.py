@@ -15,17 +15,17 @@ from proxy.logging import redact_any, redact_pii
 
 class MCPToolRequest(BaseModel):
     """MCP tool call request schema with PII redaction.
-    
+
     Automatically redacts PII from all string fields before serialization.
     """
-    
+
     ts: datetime = Field(default_factory=datetime.utcnow, description="Request timestamp")
     agent_id: str = Field(..., description="Agent making the request")
     tool: str = Field(..., description="Tool name being called")
     op: str = Field(..., description="Operation being performed")
     args: Dict[str, Any] = Field(default_factory=dict, description="Tool arguments")
     user_ctx: Dict[str, Any] = Field(default_factory=dict, description="User context")
-    
+
     @field_validator("agent_id", "tool", "op", mode="before")
     @classmethod
     def redact_string_fields(cls, v: Any) -> Any:
@@ -33,16 +33,16 @@ class MCPToolRequest(BaseModel):
         if isinstance(v, str):
             return redact_pii(v)
         return v
-    
+
     @field_validator("args", "user_ctx", mode="before")
     @classmethod
     def redact_dict_fields(cls, v: Any) -> Any:
         """Redact PII from dictionary fields."""
         return redact_any(v)
-    
+
     def model_dump_redacted(self, **kwargs) -> Dict[str, Any]:
         """Export model with PII redacted.
-        
+
         Returns:
             Dictionary with all PII redacted
         """
@@ -52,12 +52,12 @@ class MCPToolRequest(BaseModel):
 
 class MCPToolResponse(BaseModel):
     """MCP tool call response schema with PII redaction."""
-    
+
     ts: datetime = Field(default_factory=datetime.utcnow, description="Response timestamp")
     success: bool = Field(..., description="Whether the call succeeded")
     result: Optional[Any] = Field(None, description="Tool result data")
     error: Optional[str] = Field(None, description="Error message if failed")
-    
+
     @field_validator("error", mode="before")
     @classmethod
     def redact_error(cls, v: Any) -> Any:
@@ -65,16 +65,16 @@ class MCPToolResponse(BaseModel):
         if isinstance(v, str):
             return redact_pii(v)
         return v
-    
+
     @field_validator("result", mode="before")
     @classmethod
     def redact_result(cls, v: Any) -> Any:
         """Redact PII from result data."""
         return redact_any(v)
-    
+
     def model_dump_redacted(self, **kwargs) -> Dict[str, Any]:
         """Export model with PII redacted.
-        
+
         Returns:
             Dictionary with all PII redacted
         """
@@ -84,11 +84,11 @@ class MCPToolResponse(BaseModel):
 
 class DecisionRecord(BaseModel):
     """Decision record schema with PII redaction.
-    
+
     Used when writing decisions to database or sending to OTEL.
     All PII is automatically redacted.
     """
-    
+
     ts: datetime = Field(default_factory=datetime.utcnow, description="Decision timestamp")
     agent_id: str = Field(..., description="Agent ID (redacted)")
     tool: str = Field(..., description="Tool name (redacted)")
@@ -100,7 +100,7 @@ class DecisionRecord(BaseModel):
     trace_id: str = Field(..., description="OTEL trace ID")
     span_id: str = Field(..., description="OTEL span ID")
     policy_sha: str = Field(..., description="Policy bundle SHA256")
-    
+
     @model_validator(mode="after")
     def redact_all_fields(self) -> "DecisionRecord":
         """Redact PII from all string fields after model creation."""
@@ -111,20 +111,20 @@ class DecisionRecord(BaseModel):
             object.__setattr__(self, "tool", redact_pii(self.tool))
         if isinstance(self.op, str):
             object.__setattr__(self, "op", redact_pii(self.op))
-        
+
         # Redact rules_hit list
         if isinstance(self.rules_hit, list):
             redacted_rules = [redact_pii(r) if isinstance(r, str) else r for r in self.rules_hit]
             object.__setattr__(self, "rules_hit", redacted_rules)
-        
+
         return self
-    
+
     def to_db_dict(self) -> Dict[str, Any]:
         """Convert to database-ready dictionary with PII redacted.
-        
+
         Note: Fields are already redacted by validators, but we apply
         redaction again defensively to ensure no PII leaks.
-        
+
         Returns:
             Dictionary safe for database insertion
         """
@@ -142,12 +142,12 @@ class DecisionRecord(BaseModel):
             "span_id": self.span_id,
             "policy_sha": self.policy_sha,
         }
-    
+
     def to_span_attributes(self) -> Dict[str, Any]:
         """Convert to OTEL span attributes with PII redacted.
-        
+
         Note: Fields are already redacted by validators.
-        
+
         Returns:
             Dictionary safe for OTEL span attributes
         """
@@ -166,12 +166,12 @@ class DecisionRecord(BaseModel):
 
 class SafetyScore(BaseModel):
     """Safety model score schema (no PII expected, but validated)."""
-    
+
     risk_score: float = Field(..., ge=0.0, le=1.0, description="Risk score 0.0-1.0")
     category: Optional[str] = Field(None, description="Risk category")
     confidence: float = Field(1.0, ge=0.0, le=1.0, description="Confidence score")
     error: Optional[str] = Field(None, description="Error message if failed")
-    
+
     @field_validator("category", "error", mode="before")
     @classmethod
     def redact_strings(cls, v: Any) -> Any:
@@ -183,11 +183,11 @@ class SafetyScore(BaseModel):
 
 class HealthStatus(BaseModel):
     """Health check status schema."""
-    
+
     status: str = Field(..., description="Overall status")
     timestamp: datetime = Field(default_factory=datetime.utcnow)
     components: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
-    
+
     @field_validator("components", mode="before")
     @classmethod
     def redact_component_data(cls, v: Any) -> Any:
@@ -197,7 +197,7 @@ class HealthStatus(BaseModel):
 
 class PolicyBundle(BaseModel):
     """Policy bundle metadata schema."""
-    
+
     sha256: str = Field(..., description="Bundle SHA256 hash")
     timestamp: datetime = Field(default_factory=datetime.utcnow)
     rules_count: int = Field(..., description="Number of rules")
@@ -206,21 +206,21 @@ class PolicyBundle(BaseModel):
 
 class SpanAttributes(BaseModel):
     """OTEL span attributes with PII redaction.
-    
+
     Use this to ensure all span attributes are redacted before export.
     """
-    
+
     attributes: Dict[str, Any] = Field(default_factory=dict, description="Span attributes")
-    
+
     @field_validator("attributes", mode="before")
     @classmethod
     def redact_attributes(cls, v: Any) -> Any:
         """Redact PII from span attributes."""
         return redact_any(v)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary with PII redacted.
-        
+
         Returns:
             Dictionary safe for OTEL span
         """
@@ -229,12 +229,12 @@ class SpanAttributes(BaseModel):
 
 class LogEntry(BaseModel):
     """Structured log entry with PII redaction."""
-    
+
     level: str = Field(..., description="Log level")
     message: str = Field(..., description="Log message")
     timestamp: datetime = Field(default_factory=datetime.utcnow)
     context: Dict[str, Any] = Field(default_factory=dict, description="Additional context")
-    
+
     @field_validator("message", mode="before")
     @classmethod
     def redact_message(cls, v: Any) -> Any:
@@ -242,16 +242,16 @@ class LogEntry(BaseModel):
         if isinstance(v, str):
             return redact_pii(v)
         return v
-    
+
     @field_validator("context", mode="before")
     @classmethod
     def redact_context(cls, v: Any) -> Any:
         """Redact PII from log context."""
         return redact_any(v)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for logging.
-        
+
         Returns:
             Dictionary with PII redacted
         """

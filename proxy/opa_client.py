@@ -53,6 +53,14 @@ def opa_allow(input_obj: dict[str, Any]) -> bool:
         return False
 
 
+def opa_reachable() -> bool:
+    """Whether the OPA server answers its own health endpoint."""
+    try:
+        return httpx.get(f"{OPA_URL}/health", timeout=3).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
 def _publish_bundle_to_opa(bundle_bytes: bytes) -> bool:
     # Simplified: OPA accepts bundle via /v1/bundles/<name>
     url = f"{OPA_URL}/v1/bundles/safety"

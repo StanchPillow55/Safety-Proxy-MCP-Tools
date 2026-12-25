@@ -21,23 +21,16 @@ logger = logging.getLogger(__name__)
 def main():
     """Start the Safety-Proxy server."""
     try:
-        # Import FastAPI app
         import uvicorn
 
-        from proxy.main import app
-
-        # Get configuration from environment
-        host = os.getenv("PROXY_HOST", "0.0.0.0")
+        # Get configuration from environment (default loopback-only for local security)
+        host = os.getenv("PROXY_HOST", "127.0.0.1")
         port = int(os.getenv("PROXY_PORT", "8000"))
         reload = os.getenv("PROXY_RELOAD", "false").lower() == "true"
-        
-        # Worker configuration optimized for high throughput
-        # Default: 2 * CPU cores + 1 (common formula for I/O-bound apps)
-        import multiprocessing
-        cpu_count = multiprocessing.cpu_count()
-        default_workers = (2 * cpu_count) + 1
-        workers = int(os.getenv("PROXY_WORKERS", str(default_workers)))
-        
+
+        # One worker by default: each worker loads its own copy of the safety models
+        workers = int(os.getenv("PROXY_WORKERS", "1"))
+
         # Limit worker processes
         limit_max_requests = int(os.getenv("PROXY_MAX_REQUESTS", "10000"))
         limit_max_requests_jitter = int(os.getenv("PROXY_MAX_REQUESTS_JITTER", "1000"))
@@ -48,13 +41,14 @@ def main():
         logger.info(f"Host: {host}")
         logger.info(f"Port: {port}")
         logger.info(f"Reload: {reload}")
-        logger.info(f"Workers: {workers} (CPUs: {cpu_count})")
+        logger.info(f"Workers: {workers}")
         logger.info(f"Max requests per worker: {limit_max_requests} ±{limit_max_requests_jitter}")
         logger.info("=" * 70)
 
         # Start server with optimized settings
         uvicorn.run(
-            app,
+            # An import string, because uvicorn refuses workers or reload with an app object
+            "proxy.main:app",
             host=host,
             port=port,
             reload=reload,

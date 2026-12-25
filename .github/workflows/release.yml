@@ -8,7 +8,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE_NAME: stanchpillow55/safety-proxy-mcp-tools  # image names must be lower case
 
 jobs:
   build-and-release:
@@ -38,7 +38,7 @@ jobs:
 
     - name: Run quick tests
       run: |
-        pytest tests/test_dsl.py tests/test_decision_engine.py -v || true
+        pytest tests/test_dsl.py tests/test_decision_engine.py -v
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3
@@ -174,8 +174,8 @@ jobs:
         
         # Verify the signature
         cosign verify \
-          --certificate-identity-regexp=".*" \
-          --certificate-oidc-issuer-regexp=".*" \
+          --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
+          --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
           ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${DIGEST}
         
         echo "✅ Signature verified"
@@ -185,13 +185,13 @@ jobs:
         mkdir -p artifacts/attestation
         
         cat > artifacts/attestation/image-digest.txt << EOF
-Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-Digest: ${{ steps.build.outputs.digest }}
-Tags: ${{ steps.meta.outputs.tags }}
-Built: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
-Commit: ${{ github.sha }}
-Ref: ${{ github.ref }}
-EOF
+        Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        Digest: ${{ steps.build.outputs.digest }}
+        Tags: ${{ steps.meta.outputs.tags }}
+        Built: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+        Commit: ${{ github.sha }}
+        Ref: ${{ github.ref }}
+        EOF
         
         echo "📝 Image digest recorded"
         cat artifacts/attestation/image-digest.txt
@@ -199,44 +199,44 @@ EOF
     - name: Generate attestation
       run: |
         cat > artifacts/attestation/release-attestation.json << EOF
-{
-  "version": "1.0",
-  "release": {
-    "tag": "${{ github.ref_name }}",
-    "commit": "${{ github.sha }}",
-    "timestamp": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-  },
-  "image": {
-    "registry": "${{ env.REGISTRY }}",
-    "repository": "${{ env.IMAGE_NAME }}",
-    "digest": "${{ steps.build.outputs.digest }}",
-    "tags": $(echo '${{ steps.meta.outputs.tags }}' | jq -R 'split("\n") | map(select(length > 0))')
-  },
-  "security": {
-    "sbom": {
-      "spdx": "sbom-spdx.json",
-      "cyclonedx": "sbom-cyclonedx.json"
-    },
-    "scan": {
-      "tool": "trivy",
-      "report": "trivy-report.json",
-      "sarif": "trivy-report.sarif"
-    },
-    "signature": {
-      "tool": "cosign",
-      "method": "keyless",
-      "verified": true
-    }
-  },
-  "compliance": {
-    "vulnerabilities": {
-      "critical": 0,
-      "high": 0,
-      "status": "passed"
-    }
-  }
-}
-EOF
+        {
+          "version": "1.0",
+          "release": {
+            "tag": "${{ github.ref_name }}",
+            "commit": "${{ github.sha }}",
+            "timestamp": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          },
+          "image": {
+            "registry": "${{ env.REGISTRY }}",
+            "repository": "${{ env.IMAGE_NAME }}",
+            "digest": "${{ steps.build.outputs.digest }}",
+            "tags": $(echo '${{ steps.meta.outputs.tags }}' | jq -R 'split("\n") | map(select(length > 0))')
+          },
+          "security": {
+            "sbom": {
+              "spdx": "sbom-spdx.json",
+              "cyclonedx": "sbom-cyclonedx.json"
+            },
+            "scan": {
+              "tool": "trivy",
+              "report": "trivy-report.json",
+              "sarif": "trivy-report.sarif"
+            },
+            "signature": {
+              "tool": "cosign",
+              "method": "keyless",
+              "verified": true
+            }
+          },
+          "compliance": {
+            "vulnerabilities": {
+              "critical": 0,
+              "high": 0,
+              "status": "passed"
+            }
+          }
+        }
+        EOF
         
         echo "📋 Release attestation generated"
         cat artifacts/attestation/release-attestation.json | jq .
@@ -280,8 +280,8 @@ EOF
           
           ```bash
           cosign verify \
-            --certificate-identity-regexp=".*" \
-            --certificate-oidc-issuer-regexp=".*" \
+            --certificate-identity-regexp="^https://github.com/${{ github.repository }}/" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           ```
           

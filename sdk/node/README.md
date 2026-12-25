@@ -1,22 +1,14 @@
 # Safety-Proxy Node.js SDK
 
-Node.js/TypeScript client library for integrating with Safety-Proxy MCP (Model Context Protocol).
+The client asks Safety-Proxy whether an agent may make a tool call. The proxy answers allow or
+deny; it does not run the tool. Your code runs it, and only after an allow.
 
 ## Installation
 
-### From npm
+Not published on npm. From a checkout of this repository:
 
 ```bash
-npm install @safety-proxy/sdk
-# or
-yarn add @safety-proxy/sdk
-```
-
-### From Source
-
-```bash
-git clone https://github.com/your-org/safety-proxy.git
-cd safety-proxy/sdk/node
+cd sdk/node
 npm install
 npm run build
 npm link
@@ -34,13 +26,13 @@ async function main() {
   });
 
   try {
-    // Safe operation - will be allowed
-    const result = await client.invokeTool(
-      'file_system',
+    // Allowed only if 'my-agent' may use this tool (see config/agent_allowlists.yaml)
+    const decision = await client.invokeTool(
       'read_file',
+      'read',
       { path: '/home/user/document.txt' }
     );
-    console.log('File content:', result);
+    console.log('Allowed, trace', decision.trace_id);
 
     // Dangerous operation - will be blocked
     await client.invokeTool(
@@ -52,7 +44,6 @@ async function main() {
     if (error instanceof ToolCallBlockedError) {
       console.error('Blocked:', error.reason);
       console.error('Rules hit:', error.rulesHit);
-      console.error('Model scores:', error.modelScores);
     } else {
       console.error('Error:', error);
     }
@@ -68,10 +59,10 @@ main();
 
 - **TypeScript support**: Full type definitions included
 - **Async/await**: Built on modern async patterns with axios
-- **Automatic validation**: Request/response validation against MCP schema
+- **Automatic validation**: Request/response validation of required fields
 - **Error handling**: Clear exception types for blocked calls
 - **Tracing support**: OpenTelemetry trace/span ID propagation
-- **Zero dependencies**: Only requires axios for HTTP
+- **One dependency**: axios
 
 ## API Reference
 
@@ -95,7 +86,7 @@ const client = new SafetyProxyClient({
 Invoke a tool through Safety-Proxy.
 
 ```typescript
-const result = await client.invokeTool(
+const decision = await client.invokeTool(
   'http_request',
   'GET',
   { url: 'https://api.example.com/data' },
@@ -105,12 +96,12 @@ const result = await client.invokeTool(
 );
 ```
 
-**`wrapTool(toolName, operation?)`**
+**`wrapTool(toolName, operation, tool)`**
 
-Create a wrapper function that mediates tool calls through Safety-Proxy.
+Wrap a function so that it runs only when Safety-Proxy allows the call.
 
 ```typescript
-const readFile = client.wrapTool('file_system', 'read_file');
+const readFile = client.wrapTool('read_file', 'read', ({ path }) => fs.readFile(path, 'utf8'));
 const content = await readFile({ path: '/home/user/file.txt' });
 ```
 
@@ -131,7 +122,6 @@ Exception raised when a tool call is blocked by Safety-Proxy.
 - `operation`: Operation that was blocked
 - `reason`: Human-readable reason for blocking
 - `rulesHit`: List of policy rules that triggered
-- `modelScores`: Safety model scores
 
 ```typescript
 try {
@@ -142,7 +132,6 @@ try {
     console.log('Operation:', error.operation);
     console.log('Reason:', error.reason);
     console.log('Rules:', error.rulesHit);
-    console.log('Scores:', error.modelScores);
   }
 }
 ```
@@ -159,7 +148,7 @@ try {
 Provide additional context about the user/session for policy evaluation:
 
 ```typescript
-const result = await client.invokeTool(
+const decision = await client.invokeTool(
   'database',
   'query',
   { sql: 'SELECT * FROM users' },
@@ -182,7 +171,7 @@ import { randomBytes } from 'crypto';
 const traceId = randomBytes(16).toString('hex');  // 32 hex chars
 const spanId = randomBytes(8).toString('hex');    // 16 hex chars
 
-const result = await client.invokeTool(
+const decision = await client.invokeTool(
   'api_call',
   'POST',
   { endpoint: '/users', body: { name: 'Alice' } },
@@ -192,90 +181,13 @@ const result = await client.invokeTool(
 );
 ```
 
-## Examples
+## Example
 
-See the `examples/` directory for complete working examples:
+`examples/basic-usage.ts`, with a proxy running at http://127.0.0.1:8000.
 
-- `basic-usage.ts`: Simple tool invocation
-- `wrapper-usage.ts`: Using the `wrapTool` method
-- `error-handling.ts`: Handling blocked calls and errors
-- `tracing.ts`: OpenTelemetry integration
-
-## Development
-
-### Setup
+## Tests
 
 ```bash
-# Install dependencies
 npm install
-
-# Build TypeScript
-npm run build
-
-# Watch mode
-npm run watch
-
-# Run tests
-npm test
-
-# Lint
-npm run lint
-
-# Format
-npm run format
+npm test        # builds, then runs against a local stand-in server
 ```
-
-### Building
-
-```bash
-# Compile TypeScript to JavaScript
-npm run build
-
-# Output will be in ./dist directory
-```
-
-### Publishing
-
-```bash
-# Build and publish to npm
-npm run prepublishOnly
-npm publish
-```
-
-## TypeScript Usage
-
-This SDK is written in TypeScript and includes full type definitions:
-
-```typescript
-import { 
-  SafetyProxyClient, 
-  ToolCallBlockedError, 
-  MCPRequest, 
-  MCPResponse,
-  Decision 
-} from '@safety-proxy/sdk';
-
-// Types are automatically inferred
-const client = new SafetyProxyClient({ agentId: 'my-agent' });
-
-// With explicit types
-const result: Record<string, any> = await client.invokeTool(
-  'file_system',
-  'read_file',
-  { path: '/home/user/file.txt' }
-);
-```
-
-## License
-
-MIT License - see LICENSE file for details.
-
-## Support
-
-- **Documentation**: [https://github.com/your-org/safety-proxy/docs](https://github.com/your-org/safety-proxy/docs)
-- **Issues**: [https://github.com/your-org/safety-proxy/issues](https://github.com/your-org/safety-proxy/issues)
-- **Security**: See [SECURITY.md](../../docs/SECURITY.md) for security reporting
-
-## Contributing
-
-Contributions are welcome! Please see [CONTRIBUTING.md](../../CONTRIBUTING.md) for guidelines.

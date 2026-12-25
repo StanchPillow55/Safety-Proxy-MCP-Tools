@@ -3,17 +3,18 @@ Request/response validation against JSON Schema.
 """
 
 import re
-from typing import Dict, Any
+from typing import Any, Dict
+
 from .types import MCPRequest
 
 
 def validate_request(request: MCPRequest) -> None:
     """
     Validate MCP request structure.
-    
+
     Args:
         request: MCPRequest to validate
-        
+
     Raises:
         ValueError: If validation fails
     """
@@ -45,10 +46,10 @@ def validate_request(request: MCPRequest) -> None:
 def validate_response(response: Dict[str, Any]) -> None:
     """
     Validate MCP response structure.
-    
+
     Args:
         response: Response dictionary to validate
-        
+
     Raises:
         ValueError: If validation fails
     """
@@ -61,5 +62,5 @@ def validate_response(response: Dict[str, Any]) -> None:
         raise ValueError("decision must be 'allow' or 'deny'")
 
     # If denied, reason should be present
-    if decision == "deny" and "reason" not in response:
+    if decision == "deny" and not response.get("reason"):
         raise ValueError("reason is required for denied requests")

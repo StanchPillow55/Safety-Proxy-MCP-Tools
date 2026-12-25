@@ -40,7 +40,7 @@ class SafetyModelAdapter(ABC):
         Default implementation converts to text and scores.
         """
         text = f"Tool: {tool}\nArguments: {args}"
-        return self.score_text(text)
+        return SafetyScore(risk_score=self.score_text(text))
 
     def is_loaded(self) -> bool:
         """Check if model is loaded."""

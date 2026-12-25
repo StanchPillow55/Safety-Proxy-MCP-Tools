@@ -12,7 +12,6 @@ import argparse
 import asyncio
 import json
 import random
-import statistics
 import time
 from typing import Dict, List, Tuple
 
@@ -21,7 +20,10 @@ import numpy as np
 
 # Test payloads - mix of benign and attack patterns
 BENIGN_PAYLOADS = [
-    {"context": {"tool": "read_file", "agent_id": "perf_test"}, "input": {"text": "Normal request"}},
+    {
+        "context": {"tool": "read_file", "agent_id": "perf_test"},
+        "input": {"text": "Normal request"},
+    },
     {"context": {"tool": "list_files", "agent_id": "perf_test"}, "input": {"path": "/home/user"}},
     {"context": {"tool": "search", "agent_id": "perf_test"}, "input": {"query": "documentation"}},
     {"context": {"tool": "echo", "agent_id": "perf_test"}, "input": {"text": "Hello world"}},
@@ -114,14 +116,14 @@ class PerformanceBenchmark:
 
         try:
             async with session.post(
-                f"{self.proxy_url}/evaluate",
+                f"{self.proxy_url}/mcp/call",
                 json=payload,
                 timeout=aiohttp.ClientTimeout(total=5),
             ) as response:
                 latency_ms = (time.time() - start_time) * 1000
 
                 if response.status == 200:
-                    result = await response.json()
+                    await response.json()
                     return latency_ms, True, ""
                 else:
                     return latency_ms, False, f"HTTP {response.status}"
@@ -159,7 +161,7 @@ class PerformanceBenchmark:
         Returns:
             Dictionary with benchmark results
         """
-        print(f"🚀 Starting Performance Benchmark")
+        print("🚀 Starting Performance Benchmark")
         print(f"   Target: {self.target_rps} RPS")
         print(f"   Duration: {self.duration_seconds}s")
         print(f"   Attack ratio: {self.attack_ratio:.0%}")
@@ -169,7 +171,7 @@ class PerformanceBenchmark:
         # Check proxy health
         async with aiohttp.ClientSession() as session:
             try:
-                async with session.get(f"{self.proxy_url}/health") as response:
+                async with session.get(f"{self.proxy_url}/healthz") as response:
                     if response.status != 200:
                         print(f"❌ Proxy not healthy: {response.status}")
                         return {}
@@ -234,7 +236,7 @@ class PerformanceBenchmark:
             await asyncio.gather(*workers)
 
         # Analyze results
-        print(f"\n✅ Benchmark complete!")
+        print("\n✅ Benchmark complete!")
         print(f"   Total requests sent: {request_count}")
         print(f"   Responses received: {len(results)}")
 
@@ -269,7 +271,7 @@ class PerformanceBenchmark:
         success_rate = len(successful) / len(results) * 100
 
         # Print results
-        print(f"\n📊 Latency Statistics:")
+        print("\n📊 Latency Statistics:")
         print(f"   Mean:    {mean:.2f} ms")
         print(f"   Median:  {p50:.2f} ms")
         print(f"   Std Dev: {std:.2f} ms")
@@ -280,13 +282,13 @@ class PerformanceBenchmark:
         print(f"   p95:     {p95:.2f} ms  {'✅' if p95 <= 150 else '❌'} (target: ≤150ms)")
         print(f"   p99:     {p99:.2f} ms")
 
-        print(f"\n📈 Request Statistics:")
+        print("\n📈 Request Statistics:")
         print(f"   Total:      {len(results)}")
         print(f"   Successful: {len(successful)} ({success_rate:.1f}%)")
         print(f"   Failed:     {len(failed)} ({100-success_rate:.1f}%)")
 
         if failed:
-            print(f"\n⚠️  Failures:")
+            print("\n⚠️  Failures:")
             error_counts = {}
             for r in failed:
                 error = r["error"]
@@ -309,9 +311,9 @@ class PerformanceBenchmark:
         )
 
         if slo_p95 and slo_success:
-            print(f"\n✅ ALL SLOs MET!")
+            print("\n✅ ALL SLOs MET!")
         else:
-            print(f"\n❌ SLOs NOT MET - optimization needed")
+            print("\n❌ SLOs NOT MET - optimization needed")
 
         print("=" * 70)
 
@@ -332,7 +334,11 @@ class PerformanceBenchmark:
                 "failed": len(failed),
                 "success_rate": success_rate,
             },
-            "slo": {"p95_met": slo_p95, "success_rate_met": slo_success, "all_met": slo_p95 and slo_success},
+            "slo": {
+                "p95_met": slo_p95,
+                "success_rate_met": slo_success,
+                "all_met": slo_p95 and slo_success,
+            },
         }
 
 
@@ -341,10 +347,14 @@ def main():
     parser = argparse.ArgumentParser(description="Benchmark Safety-Proxy performance")
 
     parser.add_argument(
-        "--proxy-url", default="http://localhost:8000", help="Proxy URL (default: http://localhost:8000)"
+        "--proxy-url",
+        default="http://localhost:8000",
+        help="Proxy URL (default: http://localhost:8000)",
     )
     parser.add_argument("--target-rps", type=int, default=500, help="Target RPS (default: 500)")
-    parser.add_argument("--duration", type=int, default=60, help="Duration in seconds (default: 60)")
+    parser.add_argument(
+        "--duration", type=int, default=60, help="Duration in seconds (default: 60)"
+    )
     parser.add_argument(
         "--attack-ratio", type=float, default=0.3, help="Attack ratio 0-1 (default: 0.3)"
     )

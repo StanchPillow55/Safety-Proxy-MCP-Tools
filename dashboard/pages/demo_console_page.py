@@ -240,14 +240,14 @@ def render():
         st.markdown(
             """
         ### Using the Demo Console
-        
+
         - **Benign Examples**: These should be allowed by the proxy
         - **Attack Examples**: These should be blocked by the proxy
         - **Trace IDs**: Use trace IDs to search for decisions in the Dashboard
         - **Secret Redaction**: Sensitive data is automatically redacted in responses
-        
+
         ### Custom Requests
-        
+
         - Arguments must be valid JSON
         - Use realistic tool names and operations
         - Test both benign and malicious patterns

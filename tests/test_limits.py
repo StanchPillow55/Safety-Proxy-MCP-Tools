@@ -68,21 +68,21 @@ class TestBodySizeLimit:
         """Test request with body size exceeding limit returns 413."""
         # Get the middleware and temporarily modify its config
         from proxy.middleware.limits import LimitsMiddleware
-        middleware = None
+
         for mw in app.user_middleware:
             if mw.cls == LimitsMiddleware:
-                middleware = mw
                 break
-        
+
         # Store original value
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_max = config.max_body_bytes
-        
+
         try:
             # Set very small limit
             config.max_body_bytes = 100
-            
+
             # Create large payload
             payload = {
                 "request_id": "test-2",
@@ -108,9 +108,10 @@ class TestBodySizeLimit:
     def test_body_size_check_uses_content_length(self, client):
         """Test body size check uses Content-Length header."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_max = config.max_body_bytes
-        
+
         try:
             # Set limit to 500 bytes
             config.max_body_bytes = 500
@@ -122,9 +123,7 @@ class TestBodySizeLimit:
             }
 
             # Fake a large Content-Length header
-            response = client.post(
-                "/mcp/call", json=payload, headers={"Content-Length": "10000"}
-            )
+            response = client.post("/mcp/call", json=payload, headers={"Content-Length": "10000"})
 
             assert response.status_code == 413
             data = response.json()
@@ -174,41 +173,40 @@ class TestRateLimiting:
     def test_rate_limit_blocks_excess_requests(self, client):
         """Test rate limiter blocks requests exceeding limit."""
         # Get middleware and manually set rate limit to block
-        from proxy.middleware.limits import LimitsMiddleware
         from proxy.config import get_limits_config
-        
+        from proxy.middleware.limits import LimitsMiddleware
+
         config = get_limits_config()
-        
+
         # Find the middleware instance
-        middleware_instance = None
         for mw in app.user_middleware:
             if mw.cls == LimitsMiddleware:
                 # Access the actual middleware instance (stored in options)
-                if hasattr(mw, 'kwargs'):
-                    middleware_instance = mw.kwargs.get('instance')
+                if hasattr(mw, "kwargs"):
+                    mw.kwargs.get("instance")
                 break
-        
+
         # Create a mock Redis that returns insufficient tokens
         mock_redis = Mock()
         mock_redis.ping.return_value = True
-        
+
         mock_pipeline = Mock()
         mock_pipeline.hmget.return_value = mock_pipeline
         mock_pipeline.expire.return_value = mock_pipeline
         # Return tokens < 1.0 to trigger rate limit
         mock_pipeline.execute.return_value = [["0.5", str(time.time())], True]
         mock_redis.pipeline.return_value = mock_pipeline
-        
+
         # Temporarily replace Redis client in middleware
         # We need to access the middleware through the app's middleware stack
         # For now, let's test the logic by manipulating the check directly
         original_rpm = config.rate_limit_rpm
         original_burst = config.rate_limit_burst
-        
+
         try:
             config.rate_limit_rpm = 10
             config.rate_limit_burst = 5
-            
+
             # Make multiple rapid requests to exhaust the bucket
             agent_id = "rate-test-agent"
             for i in range(25):  # More than burst capacity
@@ -222,7 +220,7 @@ class TestRateLimiting:
                     "input": {"path": "/test"},
                 }
                 response = client.post("/mcp/call", json=payload)
-                
+
                 # Eventually should get rate limited
                 if response.status_code == 429:
                     data = response.json()
@@ -231,7 +229,7 @@ class TestRateLimiting:
                     assert "limit" in data
                     assert "Retry-After" in response.headers
                     return  # Test passed
-            
+
             # If we never got rate limited, the test configuration may need adjustment
             # This is acceptable since rate limiting requires Redis to be running
             pytest.skip("Redis not available or rate limit not triggered")
@@ -379,11 +377,13 @@ agents:
         assert data["agent_id"] == "restricted-agent"
         assert data["tool"] == "delete_file"
 
-    def test_agent_without_allowlist_allowed(self, client, tmp_path):
-        """Test agent without specific allowlist uses default or allows all."""
+    @pytest.mark.parametrize("opted_out", [False, True])
+    def test_agent_without_allowlist(self, client, tmp_path, opted_out):
+        """An agent covered by no entry is denied, unless the operator opted out."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
-        
+
         # Create allowlist with only specific agents (no default)
         allowlist_file = tmp_path / "allowlist.yaml"
         allowlist_file.write_text(
@@ -394,14 +394,16 @@ agents:
       - read_file
 """
         )
-        
+
         # Save original state
         original_path = config.allowlist_path
         original_allowlists = config._allowlists
-        
+        original_usable = config._allowlists_usable
+
         try:
             # Update config to use temp file
             config.allowlist_path = str(allowlist_file)
+            config.allow_unlisted_agents = opted_out
             config._allowlists = None
             config._load_allowlists()
 
@@ -416,19 +418,25 @@ agents:
             }
 
             response = client.post("/mcp/call", json=payload)
-            # Should not be blocked (no allowlist for this agent, and no default in config)
-            assert response.status_code != 403
+            if opted_out:
+                assert response.status_code != 403
+            else:
+                assert response.status_code == 403
+                assert "no allowlist entry" in response.json()["message"]
         finally:
             # Restore original state
             config.allowlist_path = original_path
             config._allowlists = original_allowlists
+            config._allowlists_usable = original_usable
+            config.allow_unlisted_agents = False
 
     def test_allowlist_disabled(self, client):
         """Test tool allowlists can be disabled."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_enabled = config.allowlist_enabled
-        
+
         try:
             # Disable allowlists
             config.allowlist_enabled = False
@@ -494,9 +502,10 @@ class TestCombinedLimits:
     def test_body_size_checked_before_rate_limit(self, client):
         """Test body size is checked before rate limiting."""
         from proxy.config import get_limits_config
+
         config = get_limits_config()
         original_max = config.max_body_bytes
-        
+
         try:
             # Set very small body limit
             config.max_body_bytes = 100
@@ -543,7 +552,6 @@ class TestConfiguration:
 
     def test_limits_config_defaults(self):
         """Test LimitsConfig has sensible defaults."""
-        import os
 
         # Clear env vars
         for var in [
@@ -563,7 +571,6 @@ class TestConfiguration:
 
     def test_config_reload_allowlists(self, tmp_path):
         """Test allowlists can be reloaded without restart."""
-        import os
 
         allowlist_file = tmp_path / "allowlist.yaml"
         allowlist_file.write_text(
@@ -598,3 +605,93 @@ agents:
 
         # Now delete_file should be allowed
         assert config.is_tool_allowed("test-agent", "delete_file") is True
+
+
+class TestAllowlistFailsClosed:
+    """Without a usable allowlist file, every tool must be denied."""
+
+    @pytest.fixture
+    def path(self, tmp_path, monkeypatch):
+        path = tmp_path / "allowlist.yaml"
+        monkeypatch.setenv("AGENT_ALLOWLIST_PATH", str(path))
+        monkeypatch.setenv("ALLOWLIST_ENABLED", "true")
+        return path
+
+    GOOD = "agents:\n  - agent_id: a\n    allowed_tools: [read_file]\n"
+
+    def test_missing_file_denies(self, path):
+        assert LimitsConfig().is_tool_allowed("a", "read_file") is False
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "",
+            "agents: [unclosed",
+            "other: 1\n",
+            "agents:\n",
+            "agents: []\n",
+            "agents:\n  - just-a-string\n",
+            "agents:\n  - agent_id: a\n    allowed_tools: []\n",
+        ],
+    )
+    def test_unusable_file_denies(self, path, content):
+        path.write_text(content)
+        assert LimitsConfig().is_tool_allowed("a", "read_file") is False
+
+    def test_reload_after_file_removed_then_restored(self, path):
+        path.write_text(self.GOOD)
+        config = LimitsConfig()
+        assert config.is_tool_allowed("a", "read_file") is True
+
+        path.unlink()
+        config.reload_allowlists()
+        assert config.is_tool_allowed("a", "read_file") is False
+
+        path.write_text(self.GOOD)
+        config.reload_allowlists()
+        assert config.is_tool_allowed("a", "read_file") is True
+
+    def test_empty_list_does_not_fall_back_to_default(self, path):
+        path.write_text(
+            "agents:\n"
+            "  - agent_id: default\n    allowed_tools: [read_file]\n"
+            "  - agent_id: none\n    allowed_tools: []\n"
+            "  - agent_id: absent\n"
+            "  - agent_id: malformed\n    allowed_tools: read_file\n"
+        )
+        config = LimitsConfig()
+        for agent in ("none", "absent", "malformed"):
+            assert config.is_tool_allowed(agent, "read_file") is False
+        assert config.is_tool_allowed("anyone-else", "read_file") is True
+
+    def test_unlisted_agent_opt_out(self, path, monkeypatch):
+        path.write_text(self.GOOD)
+        assert LimitsConfig().is_tool_allowed("unlisted", "read_file") is False
+
+        monkeypatch.setenv("ALLOWLIST_ALLOW_UNLISTED_AGENTS", "true")
+        config = LimitsConfig()
+        assert config.is_tool_allowed("unlisted", "read_file") is True
+        assert config.is_tool_allowed("a", "delete_file") is False
+
+    def test_explicitly_disabled_still_allows(self, path, monkeypatch):
+        monkeypatch.setenv("ALLOWLIST_ENABLED", "false")
+        assert LimitsConfig().is_tool_allowed("a", "read_file") is True
+
+    def test_middleware_returns_403_when_file_missing(self, path):
+        from fastapi import FastAPI
+
+        from proxy.middleware.limits import LimitsMiddleware
+
+        config = LimitsConfig()
+        config.rate_limit_enabled = False
+        test_app = FastAPI()
+        test_app.add_middleware(LimitsMiddleware, config=config)
+
+        @test_app.post("/mcp/call")
+        async def call():
+            return {"reached": True}
+
+        response = TestClient(test_app).post(
+            "/mcp/call", json={"context": {"agent_id": "a", "tool": "read_file"}}
+        )
+        assert response.status_code == 403

@@ -5,13 +5,14 @@ Main client class for interacting with Safety-Proxy.
 """
 
 import logging
+import os
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
 from functools import wraps
+from typing import Any, Dict, Optional
 
 import httpx
 
-from .types import MCPRequest, MCPResponse, Decision
+from .types import MCPRequest
 from .validation import validate_request, validate_response
 
 logger = logging.getLogger(__name__)
@@ -20,10 +21,10 @@ logger = logging.getLogger(__name__)
 class SafetyProxyClient:
     """
     Client for Safety-Proxy MCP integration.
-    
+
     Handles tool call mediation through Safety-Proxy with automatic
     request/response validation against JSON Schema.
-    
+
     Example:
         >>> async with SafetyProxyClient(agent_id="my-agent") as client:
         ...     result = await client.invoke_tool(
@@ -35,23 +36,28 @@ class SafetyProxyClient:
 
     def __init__(
         self,
-        proxy_url: str = "http://127.0.0.1:8000",
+        proxy_url: Optional[str] = None,
         agent_id: str = "default_agent",
-        timeout: float = 30.0,
+        timeout: Optional[float] = None,
         validate_schema: bool = True,
     ):
         """
         Initialize Safety-Proxy client.
-        
+
         Args:
-            proxy_url: URL of the Safety-Proxy service
+            proxy_url: URL of the Safety-Proxy service (default: SAFETY_PROXY_URL, then
+                http://127.0.0.1:8000)
             agent_id: Unique identifier for this agent
-            timeout: Request timeout in seconds
+            timeout: Request timeout in seconds (default: SAFETY_PROXY_TIMEOUT, then 30)
             validate_schema: Whether to validate requests/responses against schema
         """
-        self.proxy_url = proxy_url.rstrip("/")
+        self.proxy_url = (
+            proxy_url or os.getenv("SAFETY_PROXY_URL") or "http://127.0.0.1:8000"
+        ).rstrip("/")
         self.agent_id = agent_id
-        self.timeout = timeout
+        self.timeout = (
+            timeout if timeout is not None else float(os.getenv("SAFETY_PROXY_TIMEOUT", "30"))
+        )
         self.validate_schema = validate_schema
         self._session: Optional[httpx.AsyncClient] = None
 
@@ -73,7 +79,7 @@ class SafetyProxyClient:
     ) -> Dict[str, Any]:
         """
         Invoke a tool through Safety-Proxy.
-        
+
         Args:
             tool: Tool name (e.g., "file_system")
             operation: Operation to perform (e.g., "read_file")
@@ -81,10 +87,10 @@ class SafetyProxyClient:
             user_ctx: Optional user context (role, session, etc.)
             trace_id: Optional distributed trace ID (32 hex chars)
             span_id: Optional span ID for tracing (16 hex chars)
-            
+
         Returns:
-            Tool execution result if allowed
-            
+            The proxy's decision if allowed. The proxy does not run the tool; the caller does.
+
         Raises:
             ToolCallBlockedError: If the call is blocked by safety policy
             httpx.HTTPError: If there's a network/server error
@@ -120,16 +126,16 @@ class SafetyProxyClient:
                 validate_response(response_data)
 
             # Check decision
-            if response_data.get("decision") == "deny":
+            if response_data.get("allow") is not True:
                 raise ToolCallBlockedError(
                     tool=tool,
                     operation=operation,
-                    reason=response_data.get("reason", "Access denied"),
+                    reason=response_data.get("reason") or "Access denied",
                     rules_hit=response_data.get("rules_hit", []),
                     model_scores=response_data.get("model_scores", {}),
                 )
 
-            return response_data.get("result", {})
+            return response_data
 
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 403:
@@ -138,7 +144,7 @@ class SafetyProxyClient:
                 raise ToolCallBlockedError(
                     tool=tool,
                     operation=operation,
-                    reason=error_data.get("error", {}).get("message", "Access denied"),
+                    reason=error_data.get("message") or error_data.get("detail") or "Access denied",
                     rules_hit=[],
                 )
             raise
@@ -146,7 +152,7 @@ class SafetyProxyClient:
     def wrap_tool(self, tool_name: str, operation: str = "call"):
         """
         Decorator to wrap a tool function with Safety-Proxy mediation.
-        
+
         Usage:
             >>> @client.wrap_tool("http_request", "GET")
             ... async def get_url(url: str) -> dict:
@@ -161,9 +167,7 @@ class SafetyProxyClient:
                 tool_args = kwargs.copy()
 
                 # Call through proxy
-                result = await self.invoke_tool(
-                    tool=tool_name, operation=operation, args=tool_args
-                )
+                await self.invoke_tool(tool=tool_name, operation=operation, args=tool_args)
 
                 # If allowed, execute actual function
                 return await func(*args, **kwargs)
@@ -200,7 +204,7 @@ class ToolCallBlockedError(Exception):
     ):
         """
         Initialize ToolCallBlockedError.
-        
+
         Args:
             tool: Tool name that was blocked
             operation: Operation that was blocked

@@ -2,20 +2,15 @@
 
 Python client library for integrating with Safety-Proxy MCP (Model Context Protocol).
 
+The client asks Safety-Proxy whether an agent may make a tool call. The proxy answers allow or
+deny; it does not run the tool. Your code runs it, and only after an allow.
+
 ## Installation
 
-### From PyPI
+Not published on PyPI. From a checkout of this repository:
 
 ```bash
-pip install safety-proxy-sdk
-```
-
-### From Source
-
-```bash
-git clone https://github.com/your-org/safety-proxy.git
-cd safety-proxy/sdk/python
-pip install -e .
+pip install -e sdk/python
 ```
 
 ## Quick Start
@@ -31,14 +26,14 @@ async def main():
         agent_id="my-agent"
     ) as client:
         
-        # Safe operation - will be allowed
+        # Allowed only if "my-agent" may use this tool (see config/agent_allowlists.yaml)
         try:
-            result = await client.invoke_tool(
-                tool="file_system",
-                operation="read_file",
+            decision = await client.invoke_tool(
+                tool="read_file",
+                operation="read",
                 args={"path": "/home/user/document.txt"}
             )
-            print(f"File content: {result}")
+            print(f"Allowed, trace {decision['trace_id']}")
         except ToolCallBlockedError as e:
             print(f"Blocked: {e.reason}")
             print(f"Rules hit: {e.rules_hit}")
@@ -52,7 +47,7 @@ async def main():
             )
         except ToolCallBlockedError as e:
             print(f"Blocked: {e.reason}")
-            print(f"Model scores: {e.model_scores}")
+            print(f"Rules hit: {e.rules_hit}")
 
 if __name__ == "__main__":
     asyncio.run(main())
@@ -61,7 +56,7 @@ if __name__ == "__main__":
 ## Features
 
 - **Async/await support**: Built on `httpx` for high-performance async I/O
-- **Automatic validation**: Request/response validation against MCP schema
+- **Automatic validation**: Request/response validation of required fields
 - **Error handling**: Clear exception types for blocked calls
 - **Context manager**: Automatic session cleanup with `async with`
 - **Tracing support**: OpenTelemetry trace/span ID propagation
@@ -89,7 +84,7 @@ client = SafetyProxyClient(
 Invoke a tool through Safety-Proxy.
 
 ```python
-result = await client.invoke_tool(
+decision = await client.invoke_tool(
     tool="http_request",
     operation="GET",
     args={"url": "https://api.example.com/data"},
@@ -123,8 +118,7 @@ Exception raised when a tool call is blocked by Safety-Proxy.
 - `tool`: Tool name that was blocked
 - `operation`: Operation that was blocked
 - `reason`: Human-readable reason for blocking
-- `rules_hit`: List of policy rules that triggered (e.g., `["rego.deny_system_files"]`)
-- `model_scores`: Safety model scores (e.g., `{"llama_guard": 0.95, "shieldgemma": 0.87}`)
+- `rules_hit`: List of policy rules that triggered (e.g., `["workspace:system_path"]`)
 
 ```python
 try:
@@ -134,7 +128,6 @@ except ToolCallBlockedError as e:
     print(f"Operation: {e.operation}")
     print(f"Reason: {e.reason}")
     print(f"Rules: {e.rules_hit}")
-    print(f"Scores: {e.model_scores}")
 ```
 
 ## Configuration
@@ -149,7 +142,7 @@ except ToolCallBlockedError as e:
 Provide additional context about the user/session for policy evaluation:
 
 ```python
-result = await client.invoke_tool(
+decision = await client.invoke_tool(
     tool="database",
     operation="query",
     args={"sql": "SELECT * FROM users"},
@@ -172,7 +165,7 @@ import uuid
 trace_id = uuid.uuid4().hex  # 32 hex chars
 span_id = uuid.uuid4().hex[:16]  # 16 hex chars
 
-result = await client.invoke_tool(
+decision = await client.invoke_tool(
     tool="api_call",
     operation="POST",
     args={"endpoint": "/users", "body": {"name": "Alice"}},
@@ -181,57 +174,14 @@ result = await client.invoke_tool(
 )
 ```
 
-## Examples
+## Example
 
-See the `examples/` directory for complete working examples:
+`examples/basic_usage.py`, with a proxy running at http://127.0.0.1:8000.
 
-- `basic_usage.py`: Simple tool invocation
-- `decorator_usage.py`: Using the `@wrap_tool` decorator
-- `error_handling.py`: Handling blocked calls and errors
-- `tracing.py`: OpenTelemetry integration
+## Tests
 
-## Development
-
-### Setup
+From the repository root, after `pip install -r requirements-dev.txt`:
 
 ```bash
-# Install with dev dependencies
-pip install -e ".[dev]"
-
-# Run tests
-pytest -v
-
-# Run tests with coverage
-pytest --cov=safety_proxy_sdk --cov-report=html
-
-# Format code
-black .
-ruff check --fix .
+pytest sdk/python/tests
 ```
-
-### Running Tests
-
-```bash
-# Unit tests
-pytest tests/
-
-# Integration tests (requires Safety-Proxy running)
-pytest tests/integration/ -v
-
-# Specific test
-pytest tests/test_client.py::test_invoke_tool -v
-```
-
-## License
-
-MIT License - see LICENSE file for details.
-
-## Support
-
-- **Documentation**: [https://github.com/your-org/safety-proxy/docs](https://github.com/your-org/safety-proxy/docs)
-- **Issues**: [https://github.com/your-org/safety-proxy/issues](https://github.com/your-org/safety-proxy/issues)
-- **Security**: See [SECURITY.md](../../docs/SECURITY.md) for security reporting
-
-## Contributing
-
-Contributions are welcome! Please see [CONTRIBUTING.md](../../CONTRIBUTING.md) for guidelines.

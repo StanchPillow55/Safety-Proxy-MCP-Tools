@@ -6,19 +6,24 @@ Provides health checks, database access, secret redaction, and data formatting.
 
 import os
 import re
-from datetime import datetime, timedelta
+import sys
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import httpx
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import String, case, cast, create_engine, func, text
 from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from proxy.models import Decision
 
 # Proxy configuration
 PROXY_URL = os.getenv("PROXY_URL", "http://127.0.0.1:8000")
-DATABASE_URL = os.getenv(
-    "DATABASE_URL", "postgresql://safetyproxy:devpassword@localhost:5432/safetyproxy"
-)
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./decisions.db")  # the proxy's own default
 
 # Secret patterns to redact
 SECRET_PATTERNS = [
@@ -78,7 +83,7 @@ def redact_dict(data: Dict[str, Any]) -> Dict[str, Any]:
 def check_proxy_health() -> Dict[str, Any]:
     """Check if the safety proxy is healthy."""
     try:
-        response = httpx.get(f"{PROXY_URL}/health", timeout=2.0)
+        response = httpx.get(f"{PROXY_URL}/healthz", timeout=2.0)
         if response.status_code == 200:
             return {"status": "healthy", "data": response.json()}
         else:
@@ -105,36 +110,49 @@ def get_db_session():
     return SessionLocal()
 
 
+def _to_local_time(ts: datetime) -> datetime:
+    """The proxy stores UTC without a zone; people read their own clock."""
+    return ts.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+
+
+def _as_dict(row: Decision) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "timestamp": _to_local_time(row.ts),
+        "agent_id": redact_secrets(row.agent_id or ""),
+        "tool": row.tool,
+        "op": row.op,
+        "allow": bool(row.allow),
+        "rules_hit": row.rules_hit or [],
+        "risk_score": (row.scores or {}).get("model"),
+        "latency_ms": row.latency_ms,
+        "trace_id": row.trace_id,
+        "span_id": row.span_id,
+    }
+
+
+def _since(hours: int):
+    return Decision.ts > datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+
+
 def get_quick_stats() -> Optional[Dict[str, Any]]:
-    """Get quick statistics from the database."""
+    """Get statistics for the last 24 hours, or None when the database is unavailable."""
     try:
-        session = get_db_session()
-
-        # Get total count
-        result = session.execute(
-            text(
-                """
-            SELECT 
-                COUNT(*) as total,
-                SUM(CASE WHEN allow THEN 1 ELSE 0 END) as allows,
-                AVG(latency_ms) as avg_latency_ms
-            FROM decisions
-            WHERE timestamp > NOW() - INTERVAL '24 hours'
-        """
+        with get_db_session() as session:
+            total, allows, latency = (
+                session.query(
+                    func.count(),
+                    func.sum(case((Decision.allow, 1), else_=0)),
+                    func.avg(Decision.latency_ms),
+                )
+                .filter(_since(24))
+                .one()
             )
-        )
-
-        row = result.fetchone()
-        session.close()
-
-        if row and row[0] > 0:
-            return {
-                "total": row[0],
-                "allow_rate": row[1] / row[0] if row[0] > 0 else 0.0,
-                "avg_latency_ms": row[2] or 0.0,
-            }
-        else:
-            return {"total": 0, "allow_rate": 0.0, "avg_latency_ms": 0.0}
+        return {
+            "total": total,
+            "allow_rate": allows / total if total else 0.0,
+            "avg_latency_ms": float(latency or 0.0),
+        }
     except Exception as e:
         print(f"Error getting quick stats: {e}")
         return None
@@ -148,166 +166,69 @@ def get_decisions(
     hours: int = 24,
 ) -> pd.DataFrame:
     """
-    Get decisions from the database with filters.
+    Get decisions from the database with filters, newest first.
 
     Returns a DataFrame with redacted secrets.
     """
     try:
-        session = get_db_session()
-
-        query = """
-            SELECT 
-                id,
-                timestamp,
-                agent_id,
-                tool,
-                op,
-                allow,
-                rules_hit,
-                risk_score,
-                latency_ms,
-                trace_id,
-                span_id
-            FROM decisions
-            WHERE timestamp > NOW() - INTERVAL :hours HOUR
-        """
-
-        params = {"hours": hours}
-
-        if tool_filter:
-            query += " AND tool = :tool"
-            params["tool"] = tool_filter
-
-        if allow_filter is not None:
-            query += " AND allow = :allow"
-            params["allow"] = allow_filter
-
-        if rule_filter:
-            query += " AND :rule = ANY(rules_hit)"
-            params["rule"] = rule_filter
-
-        query += " ORDER BY timestamp DESC LIMIT :limit"
-        params["limit"] = limit
-
-        df = pd.read_sql(text(query), session.bind, params=params)
-        session.close()
-
-        # Redact secrets in agent_id
-        if "agent_id" in df.columns:
-            df["agent_id"] = df["agent_id"].apply(redact_secrets)
-
-        return df
+        with get_db_session() as session:
+            query = session.query(Decision).filter(_since(hours))
+            if tool_filter:
+                query = query.filter(Decision.tool == tool_filter)
+            if allow_filter is not None:
+                query = query.filter(Decision.allow == allow_filter)
+            if rule_filter:
+                # rules_hit is a JSON list; the quotes keep "a" from matching "ab"
+                query = query.filter(
+                    cast(Decision.rules_hit, String).contains(f'"{rule_filter}"', autoescape=True)
+                )
+            rows = query.order_by(Decision.ts.desc()).limit(limit).all()
+        return pd.DataFrame([_as_dict(row) for row in rows])
     except Exception as e:
         print(f"Error getting decisions: {e}")
         return pd.DataFrame()
 
 
 def get_rule_hit_counts(hours: int = 24) -> pd.DataFrame:
-    """Get rule hit counts for charting."""
+    """Get the 20 most frequent rules, for charting."""
+    counts, denies = Counter(), Counter()
     try:
-        session = get_db_session()
-
-        result = session.execute(
-            text(
-                """
-            SELECT 
-                unnest(rules_hit) as rule,
-                COUNT(*) as count,
-                SUM(CASE WHEN allow THEN 0 ELSE 1 END) as denies
-            FROM decisions
-            WHERE timestamp > NOW() - INTERVAL :hours HOUR
-            GROUP BY rule
-            ORDER BY count DESC
-            LIMIT 20
-        """
-            ),
-            {"hours": hours},
-        )
-
-        rows = result.fetchall()
-        session.close()
-
-        if rows:
-            return pd.DataFrame(rows, columns=["rule", "count", "denies"])
-        else:
-            return pd.DataFrame(columns=["rule", "count", "denies"])
+        with get_db_session() as session:
+            for rules, allow in session.query(Decision.rules_hit, Decision.allow).filter(
+                _since(hours)
+            ):
+                counts.update(rules or [])
+                if not allow:
+                    denies.update(rules or [])
     except Exception as e:
         print(f"Error getting rule hits: {e}")
-        return pd.DataFrame(columns=["rule", "count", "denies"])
+    return pd.DataFrame(
+        [(rule, n, denies[rule]) for rule, n in counts.most_common(20)],
+        columns=["rule", "count", "denies"],
+    )
 
 
 def get_latency_distribution(hours: int = 24) -> pd.DataFrame:
     """Get latency distribution for histogram."""
+    rows = []
     try:
-        session = get_db_session()
-
-        result = session.execute(
-            text(
-                """
-            SELECT latency_ms
-            FROM decisions
-            WHERE timestamp > NOW() - INTERVAL :hours HOUR
-              AND latency_ms IS NOT NULL
-            ORDER BY latency_ms
-        """
-            ),
-            {"hours": hours},
-        )
-
-        rows = result.fetchall()
-        session.close()
-
-        if rows:
-            return pd.DataFrame([r[0] for r in rows], columns=["latency_ms"])
-        else:
-            return pd.DataFrame(columns=["latency_ms"])
+        with get_db_session() as session:
+            rows = (
+                session.query(Decision.latency_ms)
+                .filter(_since(hours), Decision.latency_ms.isnot(None))
+                .all()
+            )
     except Exception as e:
         print(f"Error getting latency distribution: {e}")
-        return pd.DataFrame(columns=["latency_ms"])
+    return pd.DataFrame([r[0] for r in rows], columns=["latency_ms"])
 
 
 def search_by_trace_id(trace_id: str) -> List[Dict[str, Any]]:
-    """Search decisions and spans by trace_id."""
+    """Search decisions by trace_id."""
     try:
-        session = get_db_session()
-
-        # Get decisions
-        result = session.execute(
-            text(
-                """
-            SELECT 
-                id, timestamp, agent_id, tool, op, allow,
-                rules_hit, risk_score, latency_ms, trace_id, span_id
-            FROM decisions
-            WHERE trace_id = :trace_id
-            ORDER BY timestamp
-        """
-            ),
-            {"trace_id": trace_id},
-        )
-
-        rows = result.fetchall()
-        session.close()
-
-        decisions = []
-        for row in rows:
-            decisions.append(
-                {
-                    "id": row[0],
-                    "timestamp": row[1].isoformat() if row[1] else None,
-                    "agent_id": redact_secrets(row[2]),
-                    "tool": row[3],
-                    "op": row[4],
-                    "allow": row[5],
-                    "rules_hit": row[6],
-                    "risk_score": row[7],
-                    "latency_ms": row[8],
-                    "trace_id": row[9],
-                    "span_id": row[10],
-                }
-            )
-
-        return decisions
+        with get_db_session() as session:
+            rows = session.query(Decision).filter(Decision.trace_id == trace_id).all()
+        return [{**_as_dict(r), "timestamp": _to_local_time(r.ts).isoformat()} for r in rows]
     except Exception as e:
         print(f"Error searching by trace_id: {e}")
         return []
@@ -355,11 +276,12 @@ def make_proxy_request(
 
         if response.status_code == 200:
             data = response.json()
+            allowed = data.get("allow") is True
             return {
-                "status": "allow",
+                "status": "allow" if allowed else "deny",
                 "decision": data,
                 "trace_id": data.get("trace_id"),
-                "rationale": data.get("rationale", "Request allowed"),
+                "rationale": "; ".join(data.get("rationale") or []),
             }
         elif response.status_code == 403:
             data = response.json()
@@ -367,7 +289,7 @@ def make_proxy_request(
                 "status": "deny",
                 "decision": data,
                 "trace_id": data.get("trace_id"),
-                "rationale": data.get("reason", "Request denied"),
+                "rationale": data.get("message", "Request denied"),
             }
         else:
             return {
@@ -380,19 +302,42 @@ def make_proxy_request(
 
 
 def test_policy(policy_content: str, test_cases: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Test a policy against test cases using the /admin/policy/test endpoint."""
+    """Run a DSL policy against test cases with the proxy's /admin/policy/validate endpoint."""
     try:
-        payload = {"policy_content": policy_content, "test_cases": test_cases}
-
-        response = httpx.post(f"{PROXY_URL}/admin/policy/test", json=payload, timeout=30.0)
-
-        if response.status_code == 200:
-            return response.json()
-        else:
-            return {
-                "valid": False,
-                "error": f"Status code: {response.status_code}",
-                "response": response.text,
-            }
+        response = httpx.post(
+            f"{PROXY_URL}/admin/policy/validate",
+            json={
+                "policy_type": "dsl",
+                "policy_content": policy_content,
+                "sample_envelopes": [
+                    {"context": case.get("context", {}), "input": case.get("input", {})}
+                    for case in test_cases
+                ],
+            },
+            timeout=30.0,
+        )
+        if response.status_code != 200:
+            return {"valid": False, "error": f"HTTP {response.status_code}: {response.text}"}
+        data = response.json()
     except Exception as e:
         return {"valid": False, "error": str(e)}
+
+    results = []
+    for case_, outcome in zip(test_cases, data.get("test_results") or []):
+        actual = outcome.get("result", outcome.get("error"))
+        denied = actual.get("deny", False) if isinstance(actual, dict) else None
+        results.append(
+            {
+                "name": case_.get("name", "unnamed"),
+                "expected": case_.get("deny"),
+                "actual": denied if denied is not None else actual,
+                "passed": denied is not None and denied == case_.get("deny"),
+            }
+        )
+    passed = sum(r["passed"] for r in results)
+    return {
+        "valid": data["success"],
+        "error": "; ".join(data.get("validation_errors") or []),
+        "results": results,
+        "stats": {"total": len(results), "passed": passed, "failed": len(results) - passed},
+    }

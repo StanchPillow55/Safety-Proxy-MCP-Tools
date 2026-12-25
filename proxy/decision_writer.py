@@ -23,12 +23,19 @@ logger = logging.getLogger(__name__)
 class DecisionWriter:
     """Async decision writer with connection pooling and batching."""
 
-    def __init__(self, max_workers: int = 4):
+    def __init__(self, max_workers: Optional[int] = None):
         """Initialize decision writer with thread pool.
 
         Args:
-            max_workers: Number of worker threads for async DB writes
+            max_workers: Number of worker threads for async DB writes.
+                         Defaults to 1 for SQLite (single-writer database file)
+                         and 4 for PostgreSQL.
         """
+        if max_workers is None:
+            from proxy.db import get_database_url
+
+            db_url = get_database_url()
+            max_workers = 1 if "sqlite" in db_url.lower() else 4
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
         self._write_times = []  # Track write latencies for p95 measurement
 
@@ -44,6 +51,7 @@ class DecisionWriter:
         trace_id: str,
         span_id: str,
         policy_sha: str,
+        tenant_id: str = "default",
     ) -> asyncio.Future:
         """Write decision to database asynchronously.
 
@@ -60,6 +68,7 @@ class DecisionWriter:
             trace_id: OTEL trace ID
             span_id: OTEL span ID
             policy_sha: Policy bundle SHA256
+            tenant_id: Tenant the agent belongs to
 
         Returns:
             Future that resolves when write completes
@@ -76,6 +85,7 @@ class DecisionWriter:
             trace_id=trace_id,
             span_id=span_id,
             policy_sha=policy_sha,
+            tenant_id=tenant_id,
         )
 
     def _write_sync(
@@ -90,6 +100,7 @@ class DecisionWriter:
         trace_id: str,
         span_id: str,
         policy_sha: str,
+        tenant_id: str = "default",
     ) -> Optional[int]:
         """Synchronous write operation (called from thread pool).
 
@@ -107,12 +118,17 @@ class DecisionWriter:
                     tool=redact_pii(tool) if isinstance(tool, str) else tool,
                     op=redact_pii(op) if isinstance(op, str) else op,
                     allow=allow,
-                    rules_hit=[redact_pii(r) if isinstance(r, str) else r for r in rules_hit] if rules_hit else [],
+                    rules_hit=(
+                        [redact_pii(r) if isinstance(r, str) else r for r in rules_hit]
+                        if rules_hit
+                        else []
+                    ),
                     scores=scores,
                     latency_ms=latency_ms,
                     trace_id=trace_id,
                     span_id=span_id,
                     policy_sha=policy_sha,
+                    tenant_id=tenant_id,
                 )
                 db.add(decision)
                 db.commit()
