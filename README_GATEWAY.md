@@ -22,7 +22,8 @@ It speaks MCP over stdio only. Needs Python 3.11 or newer and the `mcp` package,
 From the repository root, with a small example server:
 
 ```bash
-pip install -r requirements.txt mcp
+pip install -r requirements.txt
+pip install "mcp>=2"   # on its own: it replaces the pinned PyJWT 2.8.0 with a newer one
 mkdir -p workspace && echo hello > workspace/notes.txt
 OPA_ENABLED=false FAIL_SAFE_DENY=false \
   python -m proxy.mcp_gateway --config gateway_config.example.json

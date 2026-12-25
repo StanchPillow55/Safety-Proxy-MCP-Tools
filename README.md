@@ -78,7 +78,8 @@ All settings, with their defaults and what each opt-out gives up, are in
 ## Test it
 
 ```bash
-pip install -r ops_ui/requirements.txt mcp     # dashboard and gateway tests
+pip install -r ops_ui/requirements.txt         # dashboard tests
+pip install "mcp>=2"                           # gateway tests; replaces the pinned PyJWT
 pytest
 ```
 
